@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "스마트 강의실 모니터링 시스템 V2"
 requires-python = ">=3.13"
 dependencies = [
+    "accelerate>=1.16.0",
     "numpy>=2.5.5",
     "opencv-python>=5.1.0.95",
     "openpyxl>=3.1.5",
@@ -11,6 +12,7 @@ dependencies = [
     "python-dotenv>=1.2.4",
     "torch>=2.15,<2.16",
     "torchvision>=0.29.2",
+    "transformers>=5.25.0",
     "ultralytics>=8.4.223",
 ]
 
