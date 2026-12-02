@@ -652,7 +652,24 @@
           "seat_ids": [],
           "seat_lines": {}
         }
-      ]
+      ],
+      "light": {
+        "confirm_count": 2,
+        "cameras": [
+          {
+            "name": "CCTV 4",
+            "metric": "bright_pct",
+            "threshold": 13.4,
+            "basis": "experiments/evaluate_light.py, 2026-10-13~19 정시 130장, 하루 빼고 검증 99.2% (적외선=꺼짐 규칙 포함 130/130)"
+          },
+          {
+            "name": "CCTV 1",
+            "metric": "brightness",
+            "threshold": 109.8,
+            "basis": "예비. 같은 실험에서 CCTV 4 다음으로 높은 다른 카메라, 하루 빼고 검증 94.6% (목표 99% 미달)"
+          }
+        ]
+      }
     }
   ]
 }
