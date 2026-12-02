@@ -97,6 +97,18 @@ def build_rtsp_url(ip: str, vendor: str) -> str:
     return f"rtsp://{user}:{password}@{ip}:{port}{path}"
 
 
+def load_camera_names(room: str) -> list[str]:
+    """강의실 설정 JSON에서 카메라 이름 목록만 읽는다. (예: ["CCTV 1", ..., "CCTV 4"])
+
+    .env를 읽지 않는다. 스냅샷 평가는 카메라에 접속하지 않으므로,
+    카메라 비밀번호가 없는 장비(맥북 등)에서도 돌릴 수 있게 하기 위함이다.
+    """
+    config_path = CONFIG_DIR / f"classroom_{room}.json"
+    with open(config_path, encoding="utf-8") as f:
+        config = json.load(f)
+    return [cam["name"] for cam in config["classrooms"][0]["cameras"]]
+
+
 def load_cameras(room: str) -> list[CameraInfo]:
     """강의실 설정 JSON과 .env 를 읽어 그 강의실의 카메라 목록을 만든다."""
     load_env()

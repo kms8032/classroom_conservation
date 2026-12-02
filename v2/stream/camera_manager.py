@@ -47,16 +47,24 @@ class CameraManager:
 
         아직 프레임이 없거나 max_age_sec 보다 오래된 카메라는 결과에서 뺀다.
         """
+        latest = self.get_latest_with_time(max_age_sec)
+        return {name: frame for name, (frame, _) in latest.items()}
+
+    def get_latest_with_time(self, max_age_sec: float = MAX_FRAME_AGE_SEC) -> dict:
+        """{카메라 이름: (최신 프레임, 받은 시각)}을 돌려준다. 빼는 규칙은 get_latest_frames와 같다.
+
+        frames/의 RtspSource가 프레임마다 촬영 시각을 붙이기 위해 쓴다.
+        """
         now = time.time()
-        frames = {}
+        latest = {}
         for name, reader in self._readers.items():
             frame, frame_time = reader.get_latest()
             if frame is None:
                 continue
             if now - frame_time > max_age_sec:
                 continue
-            frames[name] = frame
-        return frames
+            latest[name] = (frame, frame_time)
+        return latest
 
     def get_status(self) -> list[dict]:
         """카메라별 연결 상태 목록."""
