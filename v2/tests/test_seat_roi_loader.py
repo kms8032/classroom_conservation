@@ -138,3 +138,14 @@ def test_문제가_여러_개면_한_번에_모두_알려줌():
     assert "7번 좌석의 seat_lines가 없습니다" in message
     assert "8번 좌석의 seat_lines가 없습니다" in message
     assert "9번 seat_lines가 seat_ids에 없습니다" in message
+
+
+def test_좌석이_없는_카메라는_결과에서_빠짐():
+    # 301호 광각 CCTV 5처럼 좌석을 보지 않는 카메라
+    config = {"classrooms": [{"cameras": [
+        {"name": "CCTV 1", "seat_ids": ["1"], "seat_lines": {"1": [[0, 0], [10, 0], [10, 10], [0, 10]]}},
+        {"name": "CCTV 5", "seat_ids": [], "seat_lines": {}},
+        {"name": "광각", "camera_id": "x"},
+    ]}]}
+
+    assert list(build_seat_rois(config)) == ["CCTV 1"]

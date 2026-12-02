@@ -56,8 +56,12 @@ def build_seat_rois(config: dict) -> dict[str, dict[str, list[list[int]]]]:
 
     for cam in camera_configs:
         name = cam["name"]
-        seat_ids = cam["seat_ids"]
-        seat_lines = cam["seat_lines"]
+        # 좌석을 보지 않는 카메라(301호 광각 CCTV 5: 교탁·복도·강의실 전체용)는 seat_ids가 없거나 비어 있다.
+        # 이런 카메라는 결과에서 뺀다. 넣어 두면 "좌석이 0개인 카메라"가 좌석 판정 루프에 섞이기 때문이다.
+        seat_ids = cam.get("seat_ids", [])
+        seat_lines = cam.get("seat_lines", {})
+        if not seat_ids and not seat_lines:
+            continue
 
         # seat_ids(이 카메라가 보는 좌석 목록)와 seat_lines(좌석별 ROI)는 짝이 맞아야 한다.
         # 한쪽에만 있으면 그 좌석은 판단이 안 되거나, 아무도 쓰지 않는 ROI가 된다.
