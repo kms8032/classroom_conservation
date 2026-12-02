@@ -107,7 +107,7 @@ def cameras_by_seat(seat_rois: dict[str, dict[str, list[list[int]]]]) -> dict[st
 
     예: {"12": ["CCTV 3", "CCTV 4"], "7": ["CCTV 3"], ...}
 
-    두 가지에 쓴다 (CLAUDE.md "2. 좌석 점유"):
+    두 가지에 쓴다 (CLAUDE.md "좌석별 착석 (기능 5)"):
     - 두 카메라에 겹쳐 보이는 좌석은 어느 한쪽이라도 감지하면 감지로 본다
     - 좌석을 볼 수 있는 카메라가 하나도 없으면 "카메라 연결 실패"로 표시한다
     """
