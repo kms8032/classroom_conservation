@@ -1,0 +1,77 @@
+"""
+카메라 묶음(FrameBundle) 한 개 → 조명 판정 한 번.
+
+판정 순서 (기능정의서 기능 2 ③):
+  1. 판정용 카메라가 묶음에 없으면 예비 카메라로 넘어간다
+  2. 그 카메라가 적외선(흑백) 모드면 → 꺼짐 확정
+     (적외선은 카메라가 "어둡다"고 판단해야 켜지므로, 조명이 켜진 강의실에서는 켜지지 않는다)
+  3. 아니면 → 픽셀 지표가 기준값 이상이면 켜짐, 미만이면 꺼짐
+  4. 쓸 수 있는 카메라가 하나도 없으면 → 알 수 없음
+
+여기서는 "한 번의 판정"만 한다. 같은 결과가 연속으로 나와야 상태를 바꾸는 일은 LightTracker가 한다.
+나눈 이유: 한 번의 판정은 정답지로 정확도를 잴 수 있고, 연속 판정은 시간 흐름이 있어야 의미가 있어서
+시험하는 방법이 다르기 때문이다.
+"""
+
+from dataclasses import dataclass
+from datetime import datetime
+
+from frames import FrameBundle
+
+from .light_config import LightConfig
+from .light_status import LightStatus
+from .measure import LightMetrics, measure
+
+
+@dataclass(frozen=True)
+class LightReading:
+    """조명 판정 한 번의 결과. 근거(어느 카메라, 어떤 값)를 함께 남겨 오판 분석에 쓴다."""
+
+    room: str
+    captured_at: datetime
+    status: LightStatus
+    camera: str | None = None       # 판정에 쓴 카메라 (알 수 없음이면 None)
+    used_backup: bool = False       # 판정용 카메라가 빠져서 예비 카메라를 썼나
+    infrared: bool | None = None
+    metric: str | None = None
+    value: float | None = None      # 그 카메라의 지표 값
+    threshold: float | None = None
+    source: str | None = None       # 판정에 쓴 사진 출처 (스냅샷 경로 또는 "rtsp")
+
+    @property
+    def margin(self) -> float | None:
+        """기준값과의 차이. 0에 가까울수록 애매한 판정 (오판 모니터링의 "기준값 근처" 수집에 쓴다).
+        적외선으로 확정한 판정은 지표를 보지 않았으므로 None."""
+        if self.value is None or self.threshold is None or self.infrared:
+            return None
+        return round(self.value - self.threshold, 2)
+
+
+def judge_light(bundle: FrameBundle, config: LightConfig) -> LightReading:
+    """묶음 한 개로 조명을 한 번 판정한다."""
+    for index, rule in enumerate(config.rules):
+        frame = bundle.frames.get(rule.camera)
+        if frame is None:
+            continue  # 이 카메라가 빠졌으면 다음(예비) 카메라로
+
+        metrics: LightMetrics = measure(frame.image, rule.exclude)
+        value = metrics.get(rule.metric)
+        if metrics.is_infrared:
+            status = LightStatus.OFF
+        else:
+            status = LightStatus.ON if value >= rule.threshold else LightStatus.OFF
+
+        return LightReading(
+            room=bundle.room,
+            captured_at=bundle.captured_at,
+            status=status,
+            camera=rule.camera,
+            used_backup=index > 0,
+            infrared=metrics.is_infrared,
+            metric=rule.metric,
+            value=value,
+            threshold=rule.threshold,
+            source=frame.source,
+        )
+
+    return LightReading(room=bundle.room, captured_at=bundle.captured_at, status=LightStatus.UNKNOWN)
