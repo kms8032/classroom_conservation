@@ -154,6 +154,8 @@ dependencies = [
     { name = "openpyxl" },
     { name = "pillow" },
     { name = "python-dotenv" },
+    { name = "torch" },
+    { name = "torchvision" },
     { name = "ultralytics" },
 ]
 
@@ -169,6 +171,8 @@ requires-dist = [
     { name = "openpyxl", specifier = ">=3.1.5" },
     { name = "pillow", specifier = ">=13.0.0" },
     { name = "python-dotenv", specifier = ">=1.2.4" },
+    { name = "torch", specifier = ">=2.15,<2.16" },
+    { name = "torchvision", specifier = ">=0.29.2" },
     { name = "ultralytics", specifier = ">=8.4.223" },
 ]
 
