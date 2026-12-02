@@ -2,10 +2,13 @@
 강의실 데이터 수집용 자동 캡처 스크립트
 - 지정한 간격마다 각 카메라에서 사진 1장씩 저장 (정각 기준, 기본 20분 → :00 / :20 / :40)
 - 저장 위치: data/<강의실>/<카메라이름>/<날짜>/<시각>.jpg
-- 카메라 접속 정보는 .env 파일에서 읽어옴
+- 카메라 목록은 v2/config/classroom_<강의실>.json, 접속 정보는 저장소 루트 .env 에서 읽어옴
+  (v2 운영 코드와 같은 설정을 쓴다 → 카메라를 추가할 때 JSON 한 곳만 고치면 수집에도 반영됨)
+- 카메라 폴더 이름은 "CCTV 1" → cam1, "CCTV 5" → cam5 (v2 SnapshotSource가 읽는 규칙과 같음)
 
-실행:  python capture_304.py                      (기본: 304호, 20분)
-       python capture_304.py --room 301 --interval 10
+실행 (저장소 루트에서):
+       uv run python collect/auto_dataset_collect.py                         (기본: 301호, 20분)
+       uv run python collect/auto_dataset_collect.py --room 301 --interval 10
 종료:  Ctrl + C
 """
 
@@ -15,33 +18,24 @@ import os
 #        반드시 import cv2 "전에" 설정해야 적용됨
 os.environ["OPENCV_FFMPEG_CAPTURE_OPTIONS"] = "rtsp_transport;tcp"
 
+import sys
 import cv2
 import time
 import argparse
-from urllib.parse import quote          # [변경] 비밀번호 특수문자 인코딩용
 from datetime import datetime, timedelta
-from dotenv import load_dotenv
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT_DIR = os.path.dirname(BASE_DIR)                   # 저장소 루트
-load_dotenv(os.path.join(ROOT_DIR, ".env"))
 
-# .env 파일 확인
-REQUIRED = ["CAM_ID", "CAM_PASSWORD", "CAM_PORT", "CAM1_IP", "CAM2_IP", "CAM3_IP", "CAM4_IP"]
-missing = [k for k in REQUIRED if not os.getenv(k)]
-if missing:
-    # [변경] SystemError → SystemExit
-    #        SystemError는 "파이썬 내부 오류"용 예외라 의미가 맞지 않음. SystemExit는 메시지만 출력하고 깔끔하게 종료
-    raise SystemExit(f".env에 값이 없습니다: {missing}")
-
-# 환경변수 불러오기
-CAM_ID = os.getenv("CAM_ID")
-# 비밀번호에 @ # : 같은 특수문자가 있어도 RTSP 주소가 깨지지 않도록 인코딩
-CAM_PASSWORD = quote(os.getenv("CAM_PASSWORD"), safe="")
-CAM_PORT = os.getenv("CAM_PORT")
+# v2의 카메라 설정 코드를 그대로 쓰기 위해 v2 폴더를 import 경로에 넣는다.
+# (collect/는 v2/ 밖에 있어서, 이 줄이 없으면 stream·frames를 찾지 못함)
+sys.path.insert(0, os.path.join(ROOT_DIR, "v2"))
+from stream.camera_info import load_cameras            # noqa: E402  (경로를 넣은 뒤에 import 해야 함)
+from frames.snapshot_source import default_dir_name    # noqa: E402
 
 parser = argparse.ArgumentParser(description="강의실 자동 캡처")
-parser.add_argument("--room", default="304", help="강의실 번호")
+# 기본값 301: 설정 JSON이 있는 강의실이 아직 301호뿐이기 때문 (304호는 classroom_304.json을 만든 뒤 사용)
+parser.add_argument("--room", default="301", help="강의실 번호")
 parser.add_argument("--interval", type=int, default=20, help="캡처 간격(분)")
 args = parser.parse_args()
 
@@ -60,11 +54,17 @@ JPEG_QUALITY = 95                                # 학습 데이터용이라 화
 RETRY = 3                                        # 연결 실패 시 재시도 횟수
 TIMEOUT_MS = 5000                                # 카메라 연결/읽기 타임아웃(5초)
 
-# 카메라 목록 (접속 정보는 .env에서 읽어옴)
-CAMERAS = {
-    f"cam{i}": f"rtsp://{CAM_ID}:{CAM_PASSWORD}@{os.getenv(f'CAM{i}_IP')}:{CAM_PORT}/stream1"
-    for i in range(1, 5)
-}
+# 카메라 목록: {폴더 이름: RTSP 주소}
+# load_cameras가 JSON의 카메라마다 .env 값(ID·비밀번호·포트·IP)과 제조사별 경로를 합쳐 주소를 만든다.
+#   TP-Link(cam1~4) → /stream1,  Hikvision(cam5) → /Streaming/Channels/201
+try:
+    CAMERAS = {default_dir_name(cam.name): cam.rtsp_url for cam in load_cameras(ROOM)}
+except FileNotFoundError as e:
+    # 설정 JSON이나 .env 가 없을 때 (예: 아직 classroom_304.json 이 없는 강의실)
+    raise SystemExit(f"설정 파일이 없습니다: {e}")
+except KeyError as e:
+    # .env 에 빠진 키를 한 번에 모아서 알려준다 (예: CAM_301_IP5)
+    raise SystemExit(e.args[0])
 
 
 # ──────────────────────────────────────────────
@@ -147,7 +147,7 @@ def next_capture_time(now):
 # 6. 메인 루프
 # ──────────────────────────────────────────────
 def main():
-    print(f"{ROOM}호 자동 캡처 시작 — {INTERVAL_MIN}분 간격, 카메라 {len(CAMERAS)}대")
+    print(f"{ROOM}호 자동 캡처 시작 — {INTERVAL_MIN}분 간격, 카메라 {len(CAMERAS)}대 ({', '.join(CAMERAS)})")
     capture_all()
 
     while True:

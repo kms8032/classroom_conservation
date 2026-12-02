@@ -1,7 +1,7 @@
 """
 카메라 접속 정보를 읽어서 CameraInfo 목록을 만든다.
 
-- 카메라 목록(이름, camera_id, ip_env)은 v2/config/classroom_<강의실>.json 에서 읽는다.
+- 카메라 목록(이름, ip_env, 제조사)은 v2/config/classroom_<강의실>.json 에서 읽는다.
 - IP·계정·비밀번호·포트는 저장소 루트의 .env 에서 읽는다.
   .env.example 은 "어떤 키가 필요한지" 보여주는 견본이라 실제 값이 없으므로 읽지 않는다.
 - JSON에는 IP를 직접 적지 않고 "ip_env"(.env의 키 이름)만 적는다.
@@ -37,16 +37,9 @@ VENDOR_PATHS = {
     "hikvision": "/Streaming/Channels/201",   # 301호 cam5, 304호 (Hikvision)
 }
 
-# 광각 cam5(교탁·복도 인원 카운트용)는 아직 연결하지 않는다.
-# 구현 순서 3번(교탁·복도 카운트)에서 classroom_301.json 의 "cameras"에
-# 아래처럼 한 개를 추가하면, 이 코드를 고치지 않아도 cam5가 함께 연결된다.
-#   {
-#     "camera_id": "<cam5의 camera_id>",
-#     "name": "CCTV 5",
-#     "ip_env": "CAM_301_IP5",
-#     "vendor": "hikvision",
-#     ...
-#   }
+# 카메라를 추가할 때는 이 코드를 고치지 않고 config/classroom_<room>.json 의 "cameras"에 한 개를 추가한다.
+# 예: 301호 광각 CCTV 5 (Hikvision, ip_env: CAM_301_IP5). 좌석을 보지 않는 카메라는 seat_ids를 비워 둔다.
+# 수집 스크립트(collect/auto_dataset_collect.py)도 같은 JSON을 읽으므로 수집에도 함께 반영된다.
 
 
 @dataclass(frozen=True)
@@ -55,10 +48,12 @@ class CameraInfo:
 
     room: str        # 강의실 번호 (예: "301")
     name: str        # 카메라 이름 (예: "CCTV 1") — 로그·화면에는 이 이름만 쓴다
-    camera_id: str   # 카메라 고유 ID (JSON에 적힌 값)
     # repr=False: print(camera)나 로그에 객체를 찍어도
     # 비밀번호가 들어 있는 RTSP 주소는 보이지 않게 하기 위함
     rtsp_url: str = field(repr=False)
+    # 장비 고유 번호 (예: TP-Link VIGI "CMQHMSGP4"). 코드는 카메라를 name으로 구분하므로 판정에는 쓰지 않는다.
+    # 카메라를 교체하거나 IP가 바뀌었을 때 "어느 장비였나"를 확인하는 기록용이라 JSON에 없어도 된다.
+    camera_id: str | None = None
 
 
 def load_env() -> None:
@@ -130,7 +125,7 @@ def load_cameras(room: str) -> list[CameraInfo]:
             CameraInfo(
                 room=room,
                 name=cam["name"],
-                camera_id=cam["camera_id"],
+                camera_id=cam.get("camera_id"),
                 rtsp_url=build_rtsp_url(ip, cam["vendor"]),
             )
         )

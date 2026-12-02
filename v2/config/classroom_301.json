@@ -642,6 +642,15 @@
               ]
             ]
           }
+        },
+        {
+          "name": "CCTV 5",
+          "ip_env": "CAM_301_IP5",
+          "vendor": "hikvision",
+          "view_group": "wide",
+          "seat_count": 0,
+          "seat_ids": [],
+          "seat_lines": {}
         }
       ]
     }
