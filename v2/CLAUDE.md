@@ -70,8 +70,10 @@
   - 기본: 운영·평가에 필요한 것 (ultralytics, opencv-python, numpy, python-dotenv, openpyxl, pillow)
   - `dev` 그룹: pytest
   - `finetune` 그룹: transformers, peft, trl, bitsandbytes 등 — `uv add --group finetune ...`, 설치는 `uv sync --group finetune`. 맥북에는 설치하지 않는다
-- PyTorch는 리눅스에서 CUDA 빌드를 받도록 `pyproject.toml`에 PyTorch 인덱스를 지정한다. 맥북은 PyPI의 기본 빌드를 받는다 (`[tool.uv.sources]`의 `sys_platform == 'linux'` 마커, `[[tool.uv.index]]`의 `explicit = true`). 설정 방법은 uv 공식 문서의 PyTorch 가이드를 따른다.
-  - 5060(RTX 50 시리즈)은 최신 CUDA 빌드(cu128 이상)가 필요한 것으로 알려져 있다. 설치 후 각 장비에서 `uv run python -c "import torch; print(torch.__version__, torch.version.cuda, torch.cuda.get_arch_list())"`로 확인하고 결과를 기록한다
+- PyTorch는 PyPI 기본 빌드를 쓰고 `torch>=2.15,<2.16`으로 범위를 고정한다. 별도 PyTorch 인덱스는 지정하지 않는다 (2026-12-02 측정: Linux 기본 빌드가 CUDA 13.2이고 3050·5060 모두 동작).
+  - 측정값: `torch 2.15.0+cu132`, 지원 세대 sm_75~sm_120. 3050 드라이버 610.47(최대 CUDA 13.3), 5060 드라이버 595.95(최대 CUDA 13.2)
+  - **5060은 여유가 없다** (드라이버 최대 13.2 = 빌드 13.2). torch를 2.16 이상으로 올리기 전에 5060 드라이버를 먼저 업데이트한다
+  - torch·lock을 바꾸면 각 장비에서 `uv run python -c "import torch; print(torch.__version__, torch.version.cuda, torch.cuda.is_available(), torch.cuda.get_arch_list())"`로 확인하고 결과를 기록한다
 - 리눅스 전용 패키지(bitsandbytes 등) 때문에 lock이 맥에서 풀리지 않으면 `sys_platform == 'linux'` 마커를 붙인다.
 - 실험 결과에는 그때의 `uv.lock` 커밋 해시를 함께 남긴다 (어느 버전으로 측정했는지 재현하기 위함).
 
@@ -204,6 +206,7 @@ classroom_conservation/
 - PTZ 역할
 
 ## 변경 이력
+- 2026-12-02: PyTorch 인덱스 지정 대신 PyPI 기본 빌드(CUDA 13.2) + `torch>=2.15,<2.16` 범위 고정으로 변경 (측정 결과 3050·5060 모두 동작)
 - 2026-11-30: 패키지 관리를 requirements.txt에서 uv(pyproject.toml + uv.lock)로 변경
 - 2026-11-30: 개인 프로젝트로 전환. 중심을 실시간 좌석 점유·관리자 웹에서 **필수 기능 1~3(퇴실 미보고 확인, 조명, 수업 외 이용) + 슬랙 + VLM 파인튜닝**으로 변경. Ollama 대신 Transformers 계열로 통일. 이전 설계는 태그 `design-2026-11-seat`에 보관
 - 2026-11-03: 좌석 기준점을 bbox 중심으로 확정
