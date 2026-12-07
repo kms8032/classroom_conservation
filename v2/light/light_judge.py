@@ -71,7 +71,8 @@ def judge_light(bundle: FrameBundle, config: LightConfig) -> LightReading:
             metric=rule.metric,
             value=value,
             threshold=rule.threshold,
-            source=frame.source,
+            # 스냅샷이면 파일 경로, RTSP면 "rtsp" (어느 사진으로 판정했는지 되짚기 위함)
+            source=str(frame.path) if frame.path is not None else frame.source,
         )
 
     return LightReading(room=bundle.room, captured_at=bundle.captured_at, status=LightStatus.UNKNOWN)

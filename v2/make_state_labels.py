@@ -65,7 +65,7 @@ def main() -> None:
             continue
         uri = to_data_uri(frame.image)
         if uri:
-            items.append({"time": f"{frame.captured_at:%H:%M:%S}", "file": frame.source, "img": uri})
+            items.append({"time": f"{frame.captured_at:%H:%M:%S}", "file": str(frame.path), "img": uri})
 
     if not items:
         print("사진이 없습니다. --root, --room, --date, --camera 를 확인해 주세요.")
