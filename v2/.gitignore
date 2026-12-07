@@ -1,0 +1,8 @@
+# 강의실 사진·영상은 저장소에 올리지 않는다
+# (진행 원칙 4: 영상은 학교 장비 안에서만 처리하고 밖으로는 상태 정보만 내보낸다)
+data/**/*.jpg
+data/**/*.jpeg
+data/**/*.png
+data/**/*.mp4
+data/review/
+data/review_monitor/

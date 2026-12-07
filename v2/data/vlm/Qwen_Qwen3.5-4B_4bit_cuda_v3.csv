@@ -1,0 +1,190 @@
+﻿시각,정답,예측,모니터,모델인원,정답인원,원문,초,파일
+09:00:00,자습,자습,DESKTOP,,5,"```json
+{""front_monitor"": ""DESKTOP""}
+```",4.17,/home/user/data/301/cam5/2026-12-01/09-00-00.jpg
+09:10:00,수업,수업,CONTENT,,16,"```json
+{""front_monitor"": ""CONTENT""}
+```",2.12,/home/user/data/301/cam5/2026-12-01/09-10-00.jpg
+09:20:00,수업,수업,CONTENT,,16,"```json
+{""front_monitor"": ""CONTENT""}
+```",2.09,/home/user/data/301/cam5/2026-12-01/09-20-00.jpg
+09:30:00,수업,수업,CONTENT,,16,"```json
+{""front_monitor"": ""CONTENT""}
+```",2.09,/home/user/data/301/cam5/2026-12-01/09-30-00.jpg
+09:40:00,수업,수업,CONTENT,,16,"{""front_monitor"": ""CONTENT""}",1.89,/home/user/data/301/cam5/2026-12-01/09-40-00.jpg
+09:50:00,수업,수업,CONTENT,,16,"```json
+{""front_monitor"": ""CONTENT""}
+```",2.2,/home/user/data/301/cam5/2026-12-01/09-50-00.jpg
+10:00:00,자습,수업,CONTENT,,12,"```json
+{""front_monitor"": ""CONTENT""}
+```",2.25,/home/user/data/301/cam5/2026-12-01/10-00-00.jpg
+10:10:00,자습,수업,CONTENT,,15,"```json
+{""front_monitor"": ""CONTENT""}
+```",2.11,/home/user/data/301/cam5/2026-12-01/10-10-00.jpg
+10:20:00,자습,수업,CONTENT,,15,"```json
+{
+  ""front_monitor"": ""CONTENT""
+}
+```",2.33,/home/user/data/301/cam5/2026-12-01/10-20-00.jpg
+10:30:00,수업,수업,CONTENT,,16,"```json
+{""front_monitor"": ""CONTENT""}
+```",2.22,/home/user/data/301/cam5/2026-12-01/10-30-00.jpg
+10:40:00,수업,수업,CONTENT,,15,"```json
+{
+  ""front_monitor"": ""CONTENT""
+}
+```",2.33,/home/user/data/301/cam5/2026-12-01/10-40-00.jpg
+10:50:00,자습,자습,DESKTOP,,12,"```json
+{""front_monitor"": ""DESKTOP""}
+```",2.27,/home/user/data/301/cam5/2026-12-01/10-50-00.jpg
+13:10:00,자습,자습,DESKTOP,,1,"```json
+{""front_monitor"": ""DESKTOP""}
+```",2.13,/home/user/data/301/cam5/2026-12-01/13-10-00.jpg
+13:30:00,자습,자습,DESKTOP,,2,"```json
+{""front_monitor"": ""DESKTOP""}
+```",2.17,/home/user/data/301/cam5/2026-12-01/13-30-00.jpg
+13:40:00,자습,자습,DESKTOP,,2,"```json
+{""front_monitor"": ""DESKTOP""}
+```",2.21,/home/user/data/301/cam5/2026-12-01/13-40-00.jpg
+13:50:00,자습,자습,DESKTOP,,2,"```json
+{""front_monitor"": ""DESKTOP""}
+```",2.18,/home/user/data/301/cam5/2026-12-01/13-50-00.jpg
+14:00:00,자습,자습,DESKTOP,,2,"```json
+{""front_monitor"": ""DESKTOP""}
+```",2.18,/home/user/data/301/cam5/2026-12-01/14-00-00.jpg
+14:10:00,수업,자습,DESKTOP,,1,"```json
+{
+  ""front_monitor"": ""DESKTOP""
+}
+```",2.37,/home/user/data/301/cam5/2026-12-01/14-10-00.jpg
+14:20:00,자습,자습,DESKTOP,,1,"```json
+{
+  ""front_monitor"": ""DESKTOP""
+}
+```",2.37,/home/user/data/301/cam5/2026-12-01/14-20-00.jpg
+14:30:00,자습,자습,DESKTOP,,4,"```json
+{""front_monitor"": ""DESKTOP""}
+```",2.15,/home/user/data/301/cam5/2026-12-01/14-30-00.jpg
+14:40:00,자습,자습,DESKTOP,,3,"```json
+{""front_monitor"": ""DESKTOP""}
+```",2.2,/home/user/data/301/cam5/2026-12-01/14-40-00.jpg
+14:50:00,자습,수업,CONTENT,,3,"```json
+{""front_monitor"": ""CONTENT""}
+```",2.18,/home/user/data/301/cam5/2026-12-01/14-50-00.jpg
+15:00:00,자습,자습,DESKTOP,,3,"```json
+{""front_monitor"": ""DESKTOP""}
+```",2.22,/home/user/data/301/cam5/2026-12-01/15-00-00.jpg
+15:10:00,수업,수업,CONTENT,,5,"```json
+{""front_monitor"": ""CONTENT""}
+```",2.19,/home/user/data/301/cam5/2026-12-01/15-10-00.jpg
+15:20:00,수업,자습,DESKTOP,,6,"```json
+{""front_monitor"": ""DESKTOP""}
+```",2.17,/home/user/data/301/cam5/2026-12-01/15-20-00.jpg
+15:30:00,수업,자습,DESKTOP,,4,"```json
+{""front_monitor"": ""DESKTOP""}
+```",2.23,/home/user/data/301/cam5/2026-12-01/15-30-00.jpg
+15:40:00,수업,자습,DESKTOP,,4,"```json
+{""front_monitor"": ""DESKTOP""}
+```",2.23,/home/user/data/301/cam5/2026-12-01/15-40-00.jpg
+15:50:00,수업,자습,DESKTOP,,5,"```json
+{
+  ""front_monitor"": ""DESKTOP""
+}
+```",2.43,/home/user/data/301/cam5/2026-12-01/15-50-00.jpg
+16:00:00,수업,자습,DESKTOP,,4,"```json
+{
+  ""front_monitor"": ""DESKTOP""
+}
+```",2.42,/home/user/data/301/cam5/2026-12-01/16-00-00.jpg
+16:10:00,자습,자습,DESKTOP,,2,"```json
+{""front_monitor"": ""DESKTOP""}
+```",2.23,/home/user/data/301/cam5/2026-12-01/16-10-00.jpg
+16:20:00,자습,수업,CONTENT,,3,"```json
+{""front_monitor"": ""CONTENT""}
+```",2.17,/home/user/data/301/cam5/2026-12-01/16-20-00.jpg
+16:30:00,자습,자습,DESKTOP,,4,"```json
+{""front_monitor"": ""DESKTOP""}
+```",2.22,/home/user/data/301/cam5/2026-12-01/16-30-00.jpg
+16:40:00,자습,수업,CONTENT,,4,"```json
+{""front_monitor"": ""CONTENT""}
+```",2.19,/home/user/data/301/cam5/2026-12-01/16-40-00.jpg
+16:50:00,자습,자습,DESKTOP,,5,"```json
+{""front_monitor"": ""DESKTOP""}
+```",2.2,/home/user/data/301/cam5/2026-12-01/16-50-00.jpg
+17:00:00,자습,수업,CONTENT,,7,"```json
+{""front_monitor"": ""CONTENT""}
+```",2.18,/home/user/data/301/cam5/2026-12-01/17-00-00.jpg
+17:10:00,자습,수업,CONTENT,,5,"```json
+{""front_monitor"": ""CONTENT""}
+```",2.16,/home/user/data/301/cam5/2026-12-01/17-10-00.jpg
+17:20:00,자습,수업,CONTENT,,5,"```json
+{""front_monitor"": ""CONTENT""}
+```",2.17,/home/user/data/301/cam5/2026-12-01/17-20-00.jpg
+17:30:00,자습,수업,CONTENT,,5,"```json
+{""front_monitor"": ""CONTENT""}
+```",2.13,/home/user/data/301/cam5/2026-12-01/17-30-00.jpg
+17:40:00,자습,수업,CONTENT,,6,"```json
+{""front_monitor"": ""CONTENT""}
+```",2.09,/home/user/data/301/cam5/2026-12-01/17-40-00.jpg
+17:50:00,자습,자습,UNKNOWN,,6,"```json
+{""front_monitor"": ""UNKNOWN""}
+```",2.27,/home/user/data/301/cam5/2026-12-01/17-50-00.jpg
+18:00:00,자습,수업,CONTENT,,5,"```json
+{""front_monitor"": ""CONTENT""}
+```",2.21,/home/user/data/301/cam5/2026-12-01/18-00-00.jpg
+18:10:00,자습,수업,CONTENT,,4,"```json
+{""front_monitor"": ""CONTENT""}
+```",2.38,/home/user/data/301/cam5/2026-12-01/18-10-00.jpg
+18:20:00,자습,자습,UNKNOWN,,5,"```json
+{""front_monitor"": ""UNKNOWN""}
+```",2.31,/home/user/data/301/cam5/2026-12-01/18-20-00.jpg
+18:30:00,자습,자습,UNKNOWN,,4,"```json
+{""front_monitor"": ""UNKNOWN""}
+```",2.13,/home/user/data/301/cam5/2026-12-01/18-30-00.jpg
+18:40:00,자습,자습,UNKNOWN,,1,"```json
+{""front_monitor"": ""UNKNOWN""}
+```",2.13,/home/user/data/301/cam5/2026-12-01/18-40-00.jpg
+18:50:00,자습,자습,UNKNOWN,,1,"```json
+{""front_monitor"": ""UNKNOWN""}
+```",2.13,/home/user/data/301/cam5/2026-12-01/18-50-00.jpg
+19:00:00,자습,자습,UNKNOWN,,1,"```json
+{
+  ""front_monitor"": ""UNKNOWN""
+}
+```",2.32,/home/user/data/301/cam5/2026-12-01/19-00-00.jpg
+19:20:00,자습,자습,UNKNOWN,,2,"```json
+{""front_monitor"": ""UNKNOWN""}
+```",2.11,/home/user/data/301/cam5/2026-12-01/19-20-00.jpg
+19:30:00,자습,수업,CONTENT,,2,"```json
+{""front_monitor"": ""CONTENT""}
+```",2.17,/home/user/data/301/cam5/2026-12-01/19-30-00.jpg
+19:40:00,자습,자습,UNKNOWN,,3,"```json
+{""front_monitor"": ""UNKNOWN""}
+```",2.12,/home/user/data/301/cam5/2026-12-01/19-40-00.jpg
+19:50:00,자습,자습,UNKNOWN,,4,"```json
+{""front_monitor"": ""UNKNOWN""}
+```",2.16,/home/user/data/301/cam5/2026-12-01/19-50-00.jpg
+20:00:00,자습,자습,UNKNOWN,,4,"```json
+{
+  ""front_monitor"": ""UNKNOWN""
+}
+```",2.37,/home/user/data/301/cam5/2026-12-01/20-00-00.jpg
+20:10:00,자습,자습,UNKNOWN,,4,"```json
+{
+  ""front_monitor"": ""UNKNOWN""
+}
+```",2.39,/home/user/data/301/cam5/2026-12-01/20-10-00.jpg
+20:20:00,자습,자습,UNKNOWN,,3,"```json
+{""front_monitor"": ""UNKNOWN""}
+```",2.17,/home/user/data/301/cam5/2026-12-01/20-20-00.jpg
+20:30:00,자습,자습,UNKNOWN,,1,"```json
+{""front_monitor"": ""UNKNOWN""}
+```",2.13,/home/user/data/301/cam5/2026-12-01/20-30-00.jpg
+20:40:00,자습,자습,UNKNOWN,,4,"```json
+{
+  ""front_monitor"": ""UNKNOWN""
+}
+```",2.39,/home/user/data/301/cam5/2026-12-01/20-40-00.jpg
+20:50:00,자습,자습,UNKNOWN,,5,"```json
+{""front_monitor"": ""UNKNOWN""}
+```",2.2,/home/user/data/301/cam5/2026-12-01/20-50-00.jpg

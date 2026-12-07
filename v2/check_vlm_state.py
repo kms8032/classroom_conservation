@@ -10,6 +10,7 @@
     uv run python check_vlm_state.py --labels data/labels/state_301_2026-12-01.csv --model Qwen/Qwen3.5-2B
     uv run python check_vlm_state.py --labels ... --model Qwen/Qwen3.5-4B --quant 4bit   (3050·5060, CUDA에서만)
     uv run python check_vlm_state.py --labels ... --model Qwen/Qwen3.5-4B --quant 4bit --only-people --prompt v2
+    uv run python check_vlm_state.py --labels ... --model Qwen/Qwen3.5-2B --quant none --only-people --prompt v4
 
 프롬프트 버전:
     v1  VLM에게 결론(수업/자습/빈 강의실)을 직접 묻는다
@@ -18,6 +19,8 @@
         (정답을 매긴 사람의 기준: "중앙 모니터에 바탕화면이 아닌 수업 자료가 떠 있으면 수업")
     v3  v2와 같은 질문이지만, 사진 전체 대신 미러링 모니터가 있는 띠(MONITOR_BAND)만 원본 해상도로 잘라서 보여준다
         v2에서 모니터가 너무 작게 보여 UNKNOWN이 18/57장 나왔기 때문. 인원은 이 띠로 셀 수 없어서 --only-people 과 함께 쓴다
+    v4  v3와 같은 사진(모니터 띠)·같은 선택지·같은 규칙. 답변 양식만 바꿨다
+        2B 모델이 v3 양식 {"front_monitor": "CONTENT" | "DESKTOP" | ...}을 그대로 베껴 써서 JSON 실패(Qwen3.5-2B 42/57)가 났기 때문
 
 결과:
     data/vlm/<모델>_<정밀도>_<장비>_<프롬프트>.csv   사진마다 정답, 예측, 모델 원문, 걸린 시간
@@ -91,12 +94,34 @@ If even one monitor shows CONTENT, answer CONTENT.
 
 Answer with JSON only, no other text:
 {"front_monitor": "CONTENT" | "DESKTOP" | "OFF" | "UNKNOWN"}"""
-PROMPTS = {"v1": PROMPT_V1, "v2": PROMPT_V2, "v3": PROMPT_V3}
 
-# v3에서 잘라낼 세로 범위 (301호 광각 CCTV 5 원본 3632x1632 기준). 미러링 모니터 8대가 모두 이 띠 안에 있다.
+# v4: v3와 같은 사진(모니터 띠)·같은 선택지 정의. 답변 양식만 바꿨다
+# 2B 모델이 v3의 양식 {"front_monitor": "CONTENT" | "DESKTOP" | ...}를 그대로 베껴 써서
+# JSON 실패(Qwen3.5-2B 42/57)가 났기 때문. 한 칸에 여러 값을 나열하지 않고, 고를 값을 자리표시자로 둔다
+PROMPT_V4 = """This image is a horizontal strip cropped from a CCTV photo of a university computer lab.
+It shows several monitors mounted above the students' heads. They usually mirror the instructor's computer,
+but different monitors may show different screens. Check EVERY monitor in the image.
+
+Decide which ONE of these codes describes the monitors:
+- CONTENT: at least one monitor shows lecture material, slides, code, a document, a running program,
+  or handwriting / drawings (digital whiteboard notes)
+- DESKTOP: every visible monitor shows only a computer desktop (wallpaper with icons), a login or lock screen
+- OFF: every monitor is black or turned off
+- UNKNOWN: you cannot see the screens clearly
+
+If even one monitor shows CONTENT, choose CONTENT.
+
+Reply with one JSON object and nothing else.
+Replace <CODE> with exactly one of the four codes above. Do not list several codes.
+{"front_monitor": "<CODE>"}"""
+PROMPTS = {"v1": PROMPT_V1, "v2": PROMPT_V2, "v3": PROMPT_V3, "v4": PROMPT_V4}
+
+# v3·v4에서 잘라낼 범위 (301호 광각 CCTV 5 원본 3632x1632 기준). 미러링 모니터 8대가 모두 이 띠 안에 있다.
 # 2026-12-03 눈금 사진(grid_cam5.jpg)으로 정함. 카메라가 움직이면 다시 정해야 한다
 MONITOR_BAND = (300, 500, 3000, 1000)
 MONITOR_CODES = {"CONTENT", "DESKTOP", "OFF", "UNKNOWN"}
+# 모니터 띠만 잘라서 보여주는 버전. 이 버전들은 사진 전체가 아니라 MONITOR_BAND만 쓰고, 인원을 묻지 않는다
+CROP_VERSIONS = {"v3", "v4"}
 
 
 # ──────────────────────────────────────────────
@@ -142,7 +167,7 @@ def load_model(model_id: str, device: str, quant: str):
 # ──────────────────────────────────────────────
 def load_image(path: str, version: str) -> Image.Image:
     image = Image.open(path).convert("RGB")
-    if version == "v3":
+    if version in CROP_VERSIONS:
         # 줄이지 않고 원본 해상도로 띠만 자른다. 모니터 화면 내용(바탕화면인지 자료인지)을 읽을 수 있게 하기 위함
         return image.crop((MONITOR_BAND))
     image.thumbnail((LONG_EDGE, LONG_EDGE))
@@ -190,7 +215,7 @@ def parse_answer(text: str, version: str) -> tuple[str | None, int | None, str |
     monitor = str(data.get("front_monitor", "")).upper()
     if monitor not in MONITOR_CODES:
         return None, people, None
-    if version == "v2" and people == 0:   # v3은 띠만 보여줘서 인원을 모른다 (--only-people 전제)
+    if version == "v2" and people == 0:   # v3·v4는 띠만 보여줘서 인원을 모른다 (--only-people 전제)
         state = "빈 강의실"
     elif monitor == "CONTENT":
         state = "수업"
@@ -256,14 +281,15 @@ def main() -> None:
     parser.add_argument("--limit", type=int, help="앞에서부터 이 장수만 (처음 돌려볼 때 확인용)")
     parser.add_argument("--only-people", action="store_true",
                         help="정답이 수업·자습인 사진만 (사람 있음/없음은 YOLO가 맡기 때문)")
-    parser.add_argument("--prompt", choices=["v1", "v2", "v3"], default="v1",
-                        help="v1: 결론을 묻기, v2: 모니터·인원만 묻고 규칙으로 판단, v3: 모니터 띠만 잘라서 묻기")
+    parser.add_argument("--prompt", choices=list(PROMPTS), default="v1",   # PROMPTS에 추가하면 자동으로 선택지에 들어간다
+                        help="v1: 결론을 묻기, v2: 모니터·인원만 묻고 규칙으로 판단, v3: 모니터 띠만 잘라서 묻기, "
+                             "v4: v3와 같고 답변 양식만 바꿈")
     args = parser.parse_args()
 
     with open(args.labels, encoding="utf-8-sig") as f:
         labels = [r for r in csv.DictReader(f) if r["상태"]]
-    if args.prompt == "v3" and not args.only_people:
-        raise SystemExit("v3은 모니터 띠만 보여줘서 사람 수를 알 수 없습니다. --only-people 과 함께 실행하세요.")
+    if args.prompt in CROP_VERSIONS and not args.only_people:
+        raise SystemExit(f"{args.prompt}는 모니터 띠만 보여줘서 사람 수를 알 수 없습니다. --only-people 과 함께 실행하세요.")
     if args.only_people:
         labels = [r for r in labels if r["상태"] in ("수업", "자습")]
     if args.limit:
@@ -271,7 +297,7 @@ def main() -> None:
 
     device = pick_device()
     print(f"모델 {args.model} / 정밀도 {args.quant if args.quant != 'none' else 'bf16'} / 장비 {device} ({platform.node()})")
-    size = f"모니터 영역 {MONITOR_BAND} 원본 해상도" if args.prompt == "v3" else f"긴 변 {LONG_EDGE}px"
+    size = f"모니터 영역 {MONITOR_BAND} 원본 해상도" if args.prompt in CROP_VERSIONS else f"긴 변 {LONG_EDGE}px"
     print(f"사진 {len(labels)}장, 입력 {size}, 프롬프트 {args.prompt}")
     if device == "mps":
         print("※ 맥북 결과: 정확도만 참고. 속도·메모리는 3050·5060에서 다시 잰다")
