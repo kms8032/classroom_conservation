@@ -1,0 +1,230 @@
+"""
+10월에 정한 조명 기준값이 12월 새 데이터에서도 맞는지 재는 스크립트 (feat/light 재검증).
+
+규칙 (브랜치 프롬프트): 기준값은 이전 데이터(10월)로만 정한다. 12월 데이터는 순수 시험용이라 기준값을 맞추지 않는다.
+그래서 지표마다 "10월 정답으로 기준값 정하기 → 12월 정답으로 채점"만 한다.
+
+하는 일
+  1. 10월: experiments/results/light/pixel_301.csv(10월 폴더 cam4 = CCTV 4)와 10월 정답지로 지표별 기준값을 정한다.
+     정하는 방식은 experiments/evaluate_light.py의 fit_threshold와 같다 (전체 130장 기준 → bright_pct는 13.4가 다시 나와야 한다)
+  2. 12월: 사람이 검토한 CSV(check_light.py → light_review_pack.py)의 사진에서 지표를 다시 재고
+     "적외선이면 꺼짐, 아니면 지표 ≥ 기준값이면 켜짐" 규칙으로 채점한다.
+  3. 구간별 정확도, 연속 판정 전/후, 의심 정답을 뺀 경우를 함께 낸다. 주야간 전환 지연도 추정한다.
+
+구간 정의 (한 장은 한 구간에만 들어간다. 위에서부터 먼저 맞는 것):
+  야간 적외선     적외선(흑백) 사진
+  적외선 전환 ±30분  컬러 사진 중, 같은 날 컬러↔적외선이 바뀐 시각에서 30분 안
+  해 질 무렵      컬러 사진 중 16:00~18:59 (12월 일몰이 17시 무렵이라 그 앞뒤. 정확한 일몰 시각은 쓰지 않음)
+  저녁 컬러      컬러 사진 중 19:00 이후 (불을 켜고 남아 있는 시간)
+  주간 컬러      나머지 컬러 사진
+
+실행 (v2 폴더에서):
+    uv run python -m scripts.light_transfer_eval data/light/light_301_2026-11-30_2026-12-04_검토.csv
+    uv run python -m scripts.light_transfer_eval <검토.csv> --suspect "2026-11-30 18:50" "2026-11-30 16:20"
+"""
+
+import argparse
+import csv
+from collections import defaultdict
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import cv2
+from openpyxl import load_workbook
+
+from light import LightReading, LightStatus, LightTracker, measure
+from light.measure import METRICS
+
+REPO = Path(__file__).resolve().parents[2]
+OCT_PIXEL = REPO / "experiments" / "results" / "light" / "pixel_301.csv"
+OCT_TRUTH = REPO / "experiments" / "labels" / "정답지_301.xlsx"
+OCT_FOLDER = "cam4"          # 10월 폴더 번호. 지금 cam2 = 논리 ID CCTV 4 (config/cameras.json)
+TRANSITION_MIN = 30          # 전환 앞뒤 몇 분을 "전환 구간"으로 볼지
+DUSK_HOURS = range(16, 19)   # 해 질 무렵
+EVENING_FROM = 19            # 저녁 컬러 시작 시
+CONFIRM_COUNT = 2            # 연속 판정 횟수 (config/classroom_301.json의 confirm_count와 같게)
+SEGMENTS = ["주간 컬러", "해 질 무렵", "적외선 전환 ±30분", "저녁 컬러", "야간 적외선"]
+
+
+# ---------- 10월: 기준값 정하기 ----------
+
+def read_october() -> list[dict]:
+    """10월 정답지 + 픽셀 지표 → [{key, label, gray, metrics}]. 정답 '모름'·빈칸은 뺀다."""
+    ws = load_workbook(OCT_TRUTH, data_only=True)["정답"]
+    head = [c.value for c in ws[1]]
+    i_d, i_t, i_v = head.index("날짜"), head.index("시각"), head.index("조명")
+    truth, skipped = {}, defaultdict(int)
+    for row in ws.iter_rows(min_row=2, values_only=True):
+        if not (row[i_d] and row[i_t]):
+            continue
+        value = str(row[i_v]).strip() if row[i_v] else ""
+        if value in ("켜짐", "꺼짐"):
+            truth[(str(row[i_d])[:10], str(row[i_t])[:5])] = value
+        else:
+            skipped[value or "빈칸"] += 1   # 분모에서 뺀 이유를 따로 보고하기 위해 센다
+
+    samples = []
+    with open(OCT_PIXEL, encoding="utf-8-sig") as f:
+        for r in csv.DictReader(f):
+            key = (r["date"], r["time"])
+            if r["cam"] == OCT_FOLDER and key in truth:
+                samples.append({"key": key, "label": truth[key], "gray": r["grayscale"] == "1",
+                                "metrics": {m: float(r[m]) for m in METRICS}})
+    print(f"10월 정답지: 채점 가능 {len(truth)}개, 뺀 것 {dict(skipped)} · 그중 {OCT_FOLDER} 사진이 있는 것 {len(samples)}장")
+    return samples
+
+
+def fit_threshold(pairs: list[tuple[float, str]]) -> tuple[float, int]:
+    """[(값, 정답)] → (기준값, 방향). experiments/evaluate_light.py와 같은 방식이어야 13.4가 재현된다.
+    방향 +1: 값 ≥ 기준값이면 켜짐, -1: 값 < 기준값이면 켜짐."""
+    values = sorted({v for v, _ in pairs})
+    candidates = [(a + b) / 2 for a, b in zip(values, values[1:])] or values
+    best = (-1, None, 1)
+    for t in candidates:
+        for d in (1, -1):
+            hit = sum((("켜짐" if (v - t) * d >= 0 else "꺼짐") == g) for v, g in pairs)
+            if hit > best[0]:
+                best = (hit, t, d)
+    return best[1], best[2]
+
+
+# ---------- 12월: 다시 재고 채점하기 ----------
+
+def read_december(path: Path, suspects: set[str]) -> list[dict]:
+    with open(path, encoding="utf-8-sig") as f:
+        rows = [r for r in csv.DictReader(f) if r["정답"] in ("켜짐", "꺼짐")]
+    samples = []
+    for r in rows:
+        gray = r["적외선"] == "예"
+        metrics = None
+        if not gray:   # 적외선은 규칙상 꺼짐이라 지표가 필요 없다 (사진 읽는 시간 절약)
+            image = cv2.imread(r["파일"])
+            metrics = measure(image).__dict__ if image is not None else None
+        at = datetime.strptime(f'{r["날짜"]} {r["시각"]}', "%Y-%m-%d %H:%M:%S")
+        samples.append({"at": at, "label": r["정답"], "gray": gray, "metrics": metrics,
+                        "suspect": at.strftime("%Y-%m-%d %H:%M") in suspects})
+    samples.sort(key=lambda s: s["at"])
+    assign_segments(samples)
+    return samples
+
+
+def assign_segments(samples: list[dict]) -> None:
+    """구간을 붙인다. 전환 시각은 '같은 날 바로 앞 사진과 적외선 여부가 다른 사진'의 시각."""
+    switches = defaultdict(list)
+    for prev, cur in zip(samples, samples[1:]):
+        if prev["at"].date() == cur["at"].date() and prev["gray"] != cur["gray"]:
+            switches[cur["at"].date()].append(cur["at"])
+    window = timedelta(minutes=TRANSITION_MIN)
+    for s in samples:
+        if s["gray"]:
+            s["segment"] = "야간 적외선"
+        elif any(abs(s["at"] - t) <= window for t in switches[s["at"].date()]):
+            s["segment"] = "적외선 전환 ±30분"
+        elif s["at"].hour in DUSK_HOURS:
+            s["segment"] = "해 질 무렵"
+        elif s["at"].hour >= EVENING_FROM:
+            s["segment"] = "저녁 컬러"
+        else:
+            s["segment"] = "주간 컬러"
+
+
+def predict(sample: dict, metric: str, threshold: float, direction: int) -> str:
+    if sample["gray"]:
+        return "꺼짐"   # 확정 설계: 적외선이면 꺼짐
+    value = sample["metrics"][metric]
+    return "켜짐" if (value - threshold) * direction >= 0 else "꺼짐"
+
+
+def tracked(samples: list[dict], preds: list[str]) -> list[str | None]:
+    """연속 판정 후 확정 상태. 운영 코드(LightTracker)를 그대로 써서 같은 규칙으로 채점한다.
+    날짜가 바뀌어도 이어서 센다 (10분 간격 스냅샷이 밤새 이어지므로)."""
+    tracker = LightTracker("301", CONFIRM_COUNT)
+    out = []
+    for s, p in zip(samples, preds):
+        tracker.update(LightReading(room="301", captured_at=s["at"], status=LightStatus(p)))
+        out.append(None if tracker.status is LightStatus.UNKNOWN else tracker.status.value)
+    return out
+
+
+def score(samples: list[dict], preds: list) -> str:
+    pairs = [(s, p) for s, p in zip(samples, preds) if p is not None]
+    if not pairs:
+        return "      -"
+    hit = sum(s["label"] == p for s, p in pairs)
+    return f"{hit / len(pairs) * 100:5.1f}% ({hit}/{len(pairs)})"
+
+
+# ---------- 주야간 전환 지연 ----------
+
+def transition_delays(samples: list[dict]) -> None:
+    """저녁에 '정답이 켜짐 → 꺼짐'으로 바뀐 뒤, 사진이 적외선으로 바뀌기까지 걸린 시간의 범위.
+    10분 간격이라 정확한 시각은 모른다: 꺼진 시각은 (마지막 켜짐, 첫 꺼짐] 사이, 적외선 전환은 (마지막 컬러, 첫 적외선] 사이.
+    그래서 지연은 '최소 ~ 최대' 범위로만 낸다."""
+    print("\n== 주야간 전환 지연 (정답 꺼짐 → 적외선, 10분 간격이라 범위로만) ==")
+    by_day = defaultdict(list)
+    for s in samples:
+        by_day[s["at"].date()].append(s)
+    for day, rows in sorted(by_day.items()):
+        found = False
+        for i in range(1, len(rows)):
+            prev, cur = rows[i - 1], rows[i]
+            if not (prev["label"] == "켜짐" and cur["label"] == "꺼짐"):
+                continue
+            # 꺼진 뒤 처음 적외선이 된 사진 (중간에 다시 켜지면 그 꺼짐은 건너뛴다)
+            first_ir, last_color = None, None
+            for j in range(i, len(rows)):
+                if rows[j]["label"] == "켜짐":
+                    break
+                if rows[j]["gray"]:
+                    first_ir, last_color = rows[j], rows[j - 1]
+                    break
+            if first_ir is None:
+                continue
+            found = True
+            lo = max(last_color["at"] - cur["at"], timedelta(0))   # 가장 늦게 꺼지고 가장 일찍 바뀐 경우
+            hi = first_ir["at"] - prev["at"]                       # 가장 일찍 꺼지고 가장 늦게 바뀐 경우
+            print(f"  {day}  꺼짐 ({prev['at']:%H:%M}, {cur['at']:%H:%M}]  적외선 ({last_color['at']:%H:%M}, {first_ir['at']:%H:%M}]"
+                  f"  → 지연 {int(lo.total_seconds() // 60)}~{int(hi.total_seconds() // 60)}분")
+        if not found:
+            print(f"  {day}  (켜짐→꺼짐 뒤 적외선 전환 없음)")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="10월 기준값을 12월 정답으로 채점")
+    parser.add_argument("csv", help="검토한 CSV (light_review_pack에서 내려받은 것)")
+    parser.add_argument("--suspect", nargs="*", default=[], help='정답이 의심스러운 시각 "YYYY-MM-DD HH:MM" (빼고도 채점)')
+    args = parser.parse_args()
+
+    october = read_october()
+    rules = {}
+    for metric in METRICS:
+        rules[metric] = fit_threshold([(s["metrics"][metric], s["label"]) for s in october])
+
+    december = read_december(Path(args.csv), set(args.suspect))
+    if any(not s["gray"] and s["metrics"] is None for s in december):
+        raise SystemExit("12월 사진을 못 읽은 것이 있습니다 (외장 SSD 연결 확인)")
+    n_seg = {seg: sum(s["segment"] == seg for s in december) for seg in SEGMENTS}
+    print(f"12월: 채점 {len(december)}장 · " + ", ".join(f"{k} {v}" for k, v in n_seg.items()))
+
+    clean = [s for s in december if not s["suspect"]]
+    print("\n== 지표별 (기준값은 10월 CCTV 4 정답 130장으로만 정함) ==")
+    for metric, (t, d) in rules.items():
+        preds = [predict(s, metric, t, d) for s in december]
+        sign = ">=" if d > 0 else "<"
+        print(f"\n[{metric} {sign} {t:.2f} 이면 켜짐]")
+        print(f"  전체 (raw)        {score(december, preds)}")
+        print(f"  전체 (연속 {CONFIRM_COUNT}회 후) {score(december, tracked(december, preds))}")
+        color = [(s, p) for s, p in zip(december, preds) if not s["gray"]]
+        print(f"  컬러만            {score([s for s, _ in color], [p for _, p in color])}")
+        if args.suspect:
+            cp = [predict(s, metric, t, d) for s in clean]
+            print(f"  의심 정답 {len(december) - len(clean)}장 뺌  {score(clean, cp)}")
+        for seg in SEGMENTS:
+            part = [(s, p) for s, p in zip(december, preds) if s["segment"] == seg]
+            print(f"    {seg:<12} {score([s for s, _ in part], [p for _, p in part])}")
+
+    transition_delays(december)
+
+
+if __name__ == "__main__":
+    main()
