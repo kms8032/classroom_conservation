@@ -21,24 +21,33 @@
 실행 (v2 폴더에서):
     uv run python -m scripts.light_transfer_eval data/light/light_301_2026-11-30_2026-12-04_검토.csv
     uv run python -m scripts.light_transfer_eval <검토.csv> --suspect "2026-11-30 18:50" "2026-11-30 16:20"
+    uv run python -m scripts.light_transfer_eval <검토.csv> --camera "CCTV 1"   # 예비 카메라
+
+--camera: 검토 CSV는 판정용 카메라(CCTV 4)로 만든 것이지만, 조명은 강의실 전체 상태라 같은 시각의
+정답을 다른 카메라에도 쓸 수 있다. 다른 카메라를 고르면 그 카메라의 같은 시각 사진(±SAME_SHOT_SEC)을
+찾아 지표와 적외선 여부를 직접 잰다 (적외선 전환은 카메라마다 따로 일어나기 때문).
 """
 
 import argparse
 import csv
 from collections import defaultdict
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import cv2
 from openpyxl import load_workbook
 
+
+from frames.camera_mapping import CameraMapping
+from frames.snapshot_source import parse_capture_time
 from light import LightReading, LightStatus, LightTracker, measure
 from light.measure import METRICS
 
 REPO = Path(__file__).resolve().parents[2]
 OCT_PIXEL = REPO / "experiments" / "results" / "light" / "pixel_301.csv"
 OCT_TRUTH = REPO / "experiments" / "labels" / "정답지_301.xlsx"
-OCT_FOLDER = "cam4"          # 10월 폴더 번호. 지금 cam2 = 논리 ID CCTV 4 (config/cameras.json)
+OCT_DAY = date(2026, 10, 13)  # 10월 폴더 번호를 매핑에서 찾을 때 쓰는 날짜 (10월 정답지 첫날)
+SAME_SHOT_SEC = 120          # 다른 카메라에서 "같은 시각" 사진으로 볼 차이 (SnapshotSource tolerance 기본값과 같게)
 TRANSITION_MIN = 30          # 전환 앞뒤 몇 분을 "전환 구간"으로 볼지
 DUSK_HOURS = range(16, 19)   # 해 질 무렵
 EVENING_FROM = 19            # 저녁 컬러 시작 시
@@ -48,7 +57,30 @@ SEGMENTS = ["주간 컬러", "해 질 무렵", "적외선 전환 ±30분", "저�
 
 # ---------- 10월: 기준값 정하기 ----------
 
-def read_october() -> list[dict]:
+def folder_of(mapping: CameraMapping, camera: str, day: date) -> str:
+    """그날 camera(논리 ID)가 저장된 폴더 이름. 번호가 바뀐 301호 때문에 폴더 이름을 코드에 적지 않는다."""
+    for folder, camera_id in mapping.folders_on("301", day).items():
+        if camera_id == camera:
+            return folder
+    raise SystemExit(f"{day}에 {camera} 폴더가 매핑에 없습니다 (config/cameras.json)")
+
+
+def nearest_photo(day_dir: Path, at: datetime) -> Path | None:
+    """day_dir에서 at과 SAME_SHOT_SEC 안에 있는 가장 가까운 사진. 없으면 None (빈 칸을 다른 시각으로 채우지 않는다)."""
+    best = None
+    for photo in day_dir.glob("*.jpg"):
+        if photo.name.startswith("._"):
+            continue
+        shot = parse_capture_time(day_dir.name, photo.stem)
+        if shot is None:
+            continue
+        gap = abs((shot - at).total_seconds())
+        if gap <= SAME_SHOT_SEC and (best is None or gap < best[0]):
+            best = (gap, photo)
+    return best[1] if best else None
+
+
+def read_october(oct_folder: str) -> list[dict]:
     """10월 정답지 + 픽셀 지표 → [{key, label, gray, metrics}]. 정답 '모름'·빈칸은 뺀다."""
     ws = load_workbook(OCT_TRUTH, data_only=True)["정답"]
     head = [c.value for c in ws[1]]
@@ -67,10 +99,10 @@ def read_october() -> list[dict]:
     with open(OCT_PIXEL, encoding="utf-8-sig") as f:
         for r in csv.DictReader(f):
             key = (r["date"], r["time"])
-            if r["cam"] == OCT_FOLDER and key in truth:
+            if r["cam"] == oct_folder and key in truth:
                 samples.append({"key": key, "label": truth[key], "gray": r["grayscale"] == "1",
                                 "metrics": {m: float(r[m]) for m in METRICS}})
-    print(f"10월 정답지: 채점 가능 {len(truth)}개, 뺀 것 {dict(skipped)} · 그중 {OCT_FOLDER} 사진이 있는 것 {len(samples)}장")
+    print(f"10월 정답지: 채점 가능 {len(truth)}개, 뺀 것 {dict(skipped)} · 그중 {oct_folder} 사진이 있는 것 {len(samples)}장")
     return samples
 
 
@@ -90,19 +122,33 @@ def fit_threshold(pairs: list[tuple[float, str]]) -> tuple[float, int]:
 
 # ---------- 12월: 다시 재고 채점하기 ----------
 
-def read_december(path: Path, suspects: set[str]) -> list[dict]:
+def read_december(path: Path, suspects: set[str], camera: str, mapping: CameraMapping) -> list[dict]:
     with open(path, encoding="utf-8-sig") as f:
         rows = [r for r in csv.DictReader(f) if r["정답"] in ("켜짐", "꺼짐")]
-    samples = []
+    samples, no_photo = [], 0
     for r in rows:
-        gray = r["적외선"] == "예"
-        metrics = None
-        if not gray:   # 적외선은 규칙상 꺼짐이라 지표가 필요 없다 (사진 읽는 시간 절약)
-            image = cv2.imread(r["파일"])
-            metrics = measure(image).__dict__ if image is not None else None
         at = datetime.strptime(f'{r["날짜"]} {r["시각"]}', "%Y-%m-%d %H:%M:%S")
+        if r["카메라"] == camera:
+            gray = r["적외선"] == "예"
+            metrics = None
+            if not gray:   # 적외선은 규칙상 꺼짐이라 지표가 필요 없다 (사진 읽는 시간 절약)
+                image = cv2.imread(r["파일"])
+                metrics = measure(image).__dict__ if image is not None else None
+        else:
+            # 다른 카메라: 검토 CSV 사진 경로 <root>/<room>/<폴더>/<날짜>/<시각>.jpg 에서 폴더만 바꿔 찾는다
+            room_dir = Path(r["파일"]).parents[2]
+            day_dir = room_dir / folder_of(mapping, camera, at.date()) / r["날짜"]
+            photo = nearest_photo(day_dir, at) if day_dir.is_dir() else None
+            image = cv2.imread(str(photo)) if photo else None
+            if image is None:
+                no_photo += 1   # 분모에서 빠진 수를 따로 보고하기 위해 센다
+                continue
+            m = measure(image)
+            gray, metrics = m.is_infrared, m.__dict__
         samples.append({"at": at, "label": r["정답"], "gray": gray, "metrics": metrics,
                         "suspect": at.strftime("%Y-%m-%d %H:%M") in suspects})
+    if no_photo:
+        print(f"12월: {camera}의 같은 시각(±{SAME_SHOT_SEC}초) 사진이 없어 뺀 것 {no_photo}장")
     samples.sort(key=lambda s: s["at"])
     assign_segments(samples)
     return samples
@@ -193,21 +239,23 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="10월 기준값을 12월 정답으로 채점")
     parser.add_argument("csv", help="검토한 CSV (light_review_pack에서 내려받은 것)")
     parser.add_argument("--suspect", nargs="*", default=[], help='정답이 의심스러운 시각 "YYYY-MM-DD HH:MM" (빼고도 채점)')
+    parser.add_argument("--camera", default="CCTV 4", help='채점할 카메라 논리 ID (기본 판정용 "CCTV 4", 예비 "CCTV 1")')
     args = parser.parse_args()
 
-    october = read_october()
+    mapping = CameraMapping.from_file()
+    october = read_october(folder_of(mapping, args.camera, OCT_DAY))
     rules = {}
     for metric in METRICS:
         rules[metric] = fit_threshold([(s["metrics"][metric], s["label"]) for s in october])
 
-    december = read_december(Path(args.csv), set(args.suspect))
+    december = read_december(Path(args.csv), set(args.suspect), args.camera, mapping)
     if any(not s["gray"] and s["metrics"] is None for s in december):
         raise SystemExit("12월 사진을 못 읽은 것이 있습니다 (외장 SSD 연결 확인)")
     n_seg = {seg: sum(s["segment"] == seg for s in december) for seg in SEGMENTS}
     print(f"12월: 채점 {len(december)}장 · " + ", ".join(f"{k} {v}" for k, v in n_seg.items()))
 
     clean = [s for s in december if not s["suspect"]]
-    print("\n== 지표별 (기준값은 10월 CCTV 4 정답 130장으로만 정함) ==")
+    print(f"\n== 지표별 (기준값은 10월 {args.camera} 정답으로만 정함) ==")
     for metric, (t, d) in rules.items():
         preds = [predict(s, metric, t, d) for s in december]
         sign = ">=" if d > 0 else "<"
