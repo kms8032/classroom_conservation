@@ -59,6 +59,9 @@ scripts/inspect_frames.py, scripts/contact_sheet.py, scripts/data_root.py
 
 **실제 데이터 통계는 아직 내지 못했다.** 완료 기준(301호·304호 실제 데이터 통계 출력)은 **미달**이다.
 
+- 범위 조정 (2026-12-07): 304호는 301호를 끝낸 뒤 진행한다 (VLM 일반화를 301호로 먼저 하기로 함).
+  이 브랜치의 완료 기준은 301호 매핑 확정 + 301호 통계 출력으로 줄인다. `cameras.json`에는 304호를 아직 넣지 않는다.
+
 - 이 장비(3050)에서 접근할 수 있는 스냅샷은 `/home/user/data/301/cam5/2026-12-01` 하루치뿐이었다. cam1~4와 304호는 외장 SSD에 있는데 연결돼 있지 않았다.
 - 그 하루치로 스크립트 동작만 확인했다 (`--raw`): 144묶음, 빠짐 0, 간격 143개 모두 9~11분, `--every-minutes 60`이면 24묶음.
 - pytest: 109개 통과 (이 중 `test_snapshot_source.py` 29개, `test_camera_mapping.py` 11개).
