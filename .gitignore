@@ -13,3 +13,6 @@ experiments/labels/images/
 experiments/results/*/images/
 experiments/results/vlm_prompt/crops/
 __pycache__/
+
+# v2 측정 결과·정답 CSV는 저장소에 올린다 (사진·영상은 v2/.gitignore에서 막는다)
+!v2/data/

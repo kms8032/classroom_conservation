@@ -1,0 +1,343 @@
+﻿시각,정답,예측,모니터,모델인원,정답인원,원문,초,파일
+09:00:00,자습,자습,DESKTOP,10,5,"```json
+{
+  ""front_monitor"": ""DESKTOP"",
+  ""people"": 10
+}
+```",3.83,/mnt/d/data/301/cam5/2026-12-01/09-00-00.jpg
+09:10:00,수업,자습,UNKNOWN,16,16,"```json
+{
+  ""front_monitor"": ""UNKNOWN"",
+  ""people"": 16
+}
+```",1.96,/mnt/d/data/301/cam5/2026-12-01/09-10-00.jpg
+09:20:00,수업,수업,CONTENT,16,16,"```json
+{
+  ""front_monitor"": ""CONTENT"",
+  ""people"": 16
+}
+```",1.93,/mnt/d/data/301/cam5/2026-12-01/09-20-00.jpg
+09:30:00,수업,자습,UNKNOWN,14,16,"```json
+{
+  ""front_monitor"": ""UNKNOWN"",
+  ""people"": 14
+}
+```",1.95,/mnt/d/data/301/cam5/2026-12-01/09-30-00.jpg
+09:40:00,수업,자습,UNKNOWN,18,16,"```json
+{
+  ""front_monitor"": ""UNKNOWN"",
+  ""people"": 18
+}
+```",1.94,/mnt/d/data/301/cam5/2026-12-01/09-40-00.jpg
+09:50:00,수업,수업,CONTENT,15,16,"```json
+{
+  ""front_monitor"": ""CONTENT"",
+  ""people"": 15
+}
+```",1.94,/mnt/d/data/301/cam5/2026-12-01/09-50-00.jpg
+10:00:00,자습,수업,CONTENT,13,12,"```json
+{
+  ""front_monitor"": ""CONTENT"",
+  ""people"": 13
+}
+```",1.96,/mnt/d/data/301/cam5/2026-12-01/10-00-00.jpg
+10:10:00,자습,자습,UNKNOWN,14,15,"```json
+{
+  ""front_monitor"": ""UNKNOWN"",
+  ""people"": 14
+}
+```",1.94,/mnt/d/data/301/cam5/2026-12-01/10-10-00.jpg
+10:20:00,자습,수업,CONTENT,16,15,"```json
+{
+  ""front_monitor"": ""CONTENT"",
+  ""people"": 16
+}
+```",1.95,/mnt/d/data/301/cam5/2026-12-01/10-20-00.jpg
+10:30:00,수업,수업,CONTENT,14,16,"```json
+{
+  ""front_monitor"": ""CONTENT"",
+  ""people"": 14
+}
+```",1.95,/mnt/d/data/301/cam5/2026-12-01/10-30-00.jpg
+10:40:00,수업,자습,UNKNOWN,16,15,"```json
+{
+  ""front_monitor"": ""UNKNOWN"",
+  ""people"": 16
+}
+```",1.95,/mnt/d/data/301/cam5/2026-12-01/10-40-00.jpg
+10:50:00,자습,자습,DESKTOP,12,12,"```json
+{
+  ""front_monitor"": ""DESKTOP"",
+  ""people"": 12
+}
+```",2.0,/mnt/d/data/301/cam5/2026-12-01/10-50-00.jpg
+13:10:00,자습,자습,DESKTOP,3,1,"```json
+{
+  ""front_monitor"": ""DESKTOP"",
+  ""people"": 3
+}
+```",1.94,/mnt/d/data/301/cam5/2026-12-01/13-10-00.jpg
+13:30:00,자습,자습,DESKTOP,4,2,"```json
+{
+  ""front_monitor"": ""DESKTOP"",
+  ""people"": 4
+}
+```",2.08,/mnt/d/data/301/cam5/2026-12-01/13-30-00.jpg
+13:40:00,자습,자습,DESKTOP,4,2,"```json
+{
+  ""front_monitor"": ""DESKTOP"",
+  ""people"": 4
+}
+```",2.23,/mnt/d/data/301/cam5/2026-12-01/13-40-00.jpg
+13:50:00,자습,자습,DESKTOP,4,2,"```json
+{
+  ""front_monitor"": ""DESKTOP"",
+  ""people"": 4
+}
+```",2.18,/mnt/d/data/301/cam5/2026-12-01/13-50-00.jpg
+14:00:00,자습,자습,DESKTOP,4,2,"```json
+{
+  ""front_monitor"": ""DESKTOP"",
+  ""people"": 4
+}
+```",2.11,/mnt/d/data/301/cam5/2026-12-01/14-00-00.jpg
+14:10:00,수업,자습,DESKTOP,2,1,"```json
+{
+  ""front_monitor"": ""DESKTOP"",
+  ""people"": 2
+}
+```",2.4,/mnt/d/data/301/cam5/2026-12-01/14-10-00.jpg
+14:20:00,자습,자습,DESKTOP,3,1,"```json
+{
+  ""front_monitor"": ""DESKTOP"",
+  ""people"": 3
+}
+```",2.26,/mnt/d/data/301/cam5/2026-12-01/14-20-00.jpg
+14:30:00,자습,자습,DESKTOP,5,4,"```json
+{
+  ""front_monitor"": ""DESKTOP"",
+  ""people"": 5
+}
+```",2.32,/mnt/d/data/301/cam5/2026-12-01/14-30-00.jpg
+14:40:00,자습,자습,DESKTOP,5,3,"```json
+{
+  ""front_monitor"": ""DESKTOP"",
+  ""people"": 5
+}
+```",2.24,/mnt/d/data/301/cam5/2026-12-01/14-40-00.jpg
+14:50:00,자습,자습,DESKTOP,4,3,"```json
+{
+  ""front_monitor"": ""DESKTOP"",
+  ""people"": 4
+}
+```",2.19,/mnt/d/data/301/cam5/2026-12-01/14-50-00.jpg
+15:00:00,자습,자습,DESKTOP,6,3,"```json
+{
+  ""front_monitor"": ""DESKTOP"",
+  ""people"": 6
+}
+```",2.14,/mnt/d/data/301/cam5/2026-12-01/15-00-00.jpg
+15:10:00,수업,자습,DESKTOP,10,5,"```json
+{
+  ""front_monitor"": ""DESKTOP"",
+  ""people"": 10
+}
+```",2.22,/mnt/d/data/301/cam5/2026-12-01/15-10-00.jpg
+15:20:00,수업,자습,DESKTOP,10,6,"```json
+{
+  ""front_monitor"": ""DESKTOP"",
+  ""people"": 10
+}
+```",2.23,/mnt/d/data/301/cam5/2026-12-01/15-20-00.jpg
+15:30:00,수업,자습,DESKTOP,4,4,"```json
+{
+  ""front_monitor"": ""DESKTOP"",
+  ""people"": 4
+}
+```",2.08,/mnt/d/data/301/cam5/2026-12-01/15-30-00.jpg
+15:40:00,수업,자습,DESKTOP,6,4,"```json
+{
+  ""front_monitor"": ""DESKTOP"",
+  ""people"": 6
+}
+```",2.11,/mnt/d/data/301/cam5/2026-12-01/15-40-00.jpg
+15:50:00,수업,자습,DESKTOP,6,5,"```json
+{
+  ""front_monitor"": ""DESKTOP"",
+  ""people"": 6
+}
+```",1.99,/mnt/d/data/301/cam5/2026-12-01/15-50-00.jpg
+16:00:00,수업,자습,DESKTOP,3,4,"```json
+{
+  ""front_monitor"": ""DESKTOP"",
+  ""people"": 3
+}
+```",1.97,/mnt/d/data/301/cam5/2026-12-01/16-00-00.jpg
+16:10:00,자습,자습,DESKTOP,3,2,"```json
+{
+  ""front_monitor"": ""DESKTOP"",
+  ""people"": 3
+}
+```",2.0,/mnt/d/data/301/cam5/2026-12-01/16-10-00.jpg
+16:20:00,자습,자습,DESKTOP,10,3,"```json
+{
+  ""front_monitor"": ""DESKTOP"",
+  ""people"": 10
+}
+```",2.01,/mnt/d/data/301/cam5/2026-12-01/16-20-00.jpg
+16:30:00,자습,자습,DESKTOP,10,4,"```json
+{
+  ""front_monitor"": ""DESKTOP"",
+  ""people"": 10
+}
+```",2.03,/mnt/d/data/301/cam5/2026-12-01/16-30-00.jpg
+16:40:00,자습,자습,DESKTOP,6,4,"```json
+{
+  ""front_monitor"": ""DESKTOP"",
+  ""people"": 6
+}
+```",2.0,/mnt/d/data/301/cam5/2026-12-01/16-40-00.jpg
+16:50:00,자습,자습,DESKTOP,10,5,"```json
+{
+  ""front_monitor"": ""DESKTOP"",
+  ""people"": 10
+}
+```",2.03,/mnt/d/data/301/cam5/2026-12-01/16-50-00.jpg
+17:00:00,자습,자습,DESKTOP,10,7,"```json
+{
+  ""front_monitor"": ""DESKTOP"",
+  ""people"": 10
+}
+```",1.99,/mnt/d/data/301/cam5/2026-12-01/17-00-00.jpg
+17:10:00,자습,자습,DESKTOP,10,5,"```json
+{
+  ""front_monitor"": ""DESKTOP"",
+  ""people"": 10
+}
+```",2.02,/mnt/d/data/301/cam5/2026-12-01/17-10-00.jpg
+17:20:00,자습,자습,DESKTOP,6,5,"```json
+{
+  ""front_monitor"": ""DESKTOP"",
+  ""people"": 6
+}
+```",1.99,/mnt/d/data/301/cam5/2026-12-01/17-20-00.jpg
+17:30:00,자습,자습,UNKNOWN,10,5,"```json
+{
+  ""front_monitor"": ""UNKNOWN"",
+  ""people"": 10
+}
+```",2.01,/mnt/d/data/301/cam5/2026-12-01/17-30-00.jpg
+17:40:00,자습,자습,UNKNOWN,10,6,"```json
+{
+  ""front_monitor"": ""UNKNOWN"",
+  ""people"": 10
+}
+```",2.01,/mnt/d/data/301/cam5/2026-12-01/17-40-00.jpg
+17:50:00,자습,자습,DESKTOP,10,6,"```json
+{
+  ""front_monitor"": ""DESKTOP"",
+  ""people"": 10
+}
+```",2.03,/mnt/d/data/301/cam5/2026-12-01/17-50-00.jpg
+18:00:00,자습,자습,UNKNOWN,6,5,"```json
+{
+  ""front_monitor"": ""UNKNOWN"",
+  ""people"": 6
+}
+```",1.93,/mnt/d/data/301/cam5/2026-12-01/18-00-00.jpg
+18:10:00,자습,자습,UNKNOWN,4,4,"```json
+{
+  ""front_monitor"": ""UNKNOWN"",
+  ""people"": 4
+}
+```",2.0,/mnt/d/data/301/cam5/2026-12-01/18-10-00.jpg
+18:20:00,자습,자습,DESKTOP,6,5,"```json
+{
+  ""front_monitor"": ""DESKTOP"",
+  ""people"": 6
+}
+```",2.0,/mnt/d/data/301/cam5/2026-12-01/18-20-00.jpg
+18:30:00,자습,자습,UNKNOWN,5,4,"```json
+{
+  ""front_monitor"": ""UNKNOWN"",
+  ""people"": 5
+}
+```",1.99,/mnt/d/data/301/cam5/2026-12-01/18-30-00.jpg
+18:40:00,자습,자습,UNKNOWN,2,1,"```json
+{
+  ""front_monitor"": ""UNKNOWN"",
+  ""people"": 2
+}
+```",1.93,/mnt/d/data/301/cam5/2026-12-01/18-40-00.jpg
+18:50:00,자습,자습,UNKNOWN,2,1,"```json
+{
+  ""front_monitor"": ""UNKNOWN"",
+  ""people"": 2
+}
+```",1.96,/mnt/d/data/301/cam5/2026-12-01/18-50-00.jpg
+19:00:00,자습,자습,DESKTOP,3,1,"```json
+{
+  ""front_monitor"": ""DESKTOP"",
+  ""people"": 3
+}
+```",2.01,/mnt/d/data/301/cam5/2026-12-01/19-00-00.jpg
+19:20:00,자습,자습,UNKNOWN,3,2,"```json
+{
+  ""front_monitor"": ""UNKNOWN"",
+  ""people"": 3
+}
+```",1.9,/mnt/d/data/301/cam5/2026-12-01/19-20-00.jpg
+19:30:00,자습,자습,UNKNOWN,3,2,"```json
+{
+  ""front_monitor"": ""UNKNOWN"",
+  ""people"": 3
+}
+```",1.96,/mnt/d/data/301/cam5/2026-12-01/19-30-00.jpg
+19:40:00,자습,자습,DESKTOP,4,3,"```json
+{
+  ""front_monitor"": ""DESKTOP"",
+  ""people"": 4
+}
+```",1.96,/mnt/d/data/301/cam5/2026-12-01/19-40-00.jpg
+19:50:00,자습,자습,UNKNOWN,4,4,"```json
+{
+  ""front_monitor"": ""UNKNOWN"",
+  ""people"": 4
+}
+```",2.01,/mnt/d/data/301/cam5/2026-12-01/19-50-00.jpg
+20:00:00,자습,자습,UNKNOWN,6,4,"```json
+{
+  ""front_monitor"": ""UNKNOWN"",
+  ""people"": 6
+}
+```",1.94,/mnt/d/data/301/cam5/2026-12-01/20-00-00.jpg
+20:10:00,자습,자습,UNKNOWN,6,4,"```json
+{
+  ""front_monitor"": ""UNKNOWN"",
+  ""people"": 6
+}
+```",1.92,/mnt/d/data/301/cam5/2026-12-01/20-10-00.jpg
+20:20:00,자습,자습,DESKTOP,3,3,"```json
+{
+  ""front_monitor"": ""DESKTOP"",
+  ""people"": 3
+}
+```",1.97,/mnt/d/data/301/cam5/2026-12-01/20-20-00.jpg
+20:30:00,자습,자습,UNKNOWN,2,1,"```json
+{
+  ""front_monitor"": ""UNKNOWN"",
+  ""people"": 2
+}
+```",1.93,/mnt/d/data/301/cam5/2026-12-01/20-30-00.jpg
+20:40:00,자습,자습,DESKTOP,5,4,"```json
+{
+  ""front_monitor"": ""DESKTOP"",
+  ""people"": 5
+}
+```",2.05,/mnt/d/data/301/cam5/2026-12-01/20-40-00.jpg
+20:50:00,자습,자습,DESKTOP,6,5,"```json
+{
+  ""front_monitor"": ""DESKTOP"",
+  ""people"": 6
+}
+```",1.98,/mnt/d/data/301/cam5/2026-12-01/20-50-00.jpg

@@ -9,9 +9,21 @@
 실행 (v2 폴더에서):
     uv run python check_vlm_state.py --labels data/labels/state_301_2026-12-01.csv --model Qwen/Qwen3.5-2B
     uv run python check_vlm_state.py --labels ... --model Qwen/Qwen3.5-4B --quant 4bit   (3050·5060, CUDA에서만)
+    uv run python check_vlm_state.py --labels ... --model Qwen/Qwen3.5-4B --quant 4bit --only-people --prompt v2
+    uv run python check_vlm_state.py --labels ... --model Qwen/Qwen3.5-2B --quant none --only-people --prompt v4
+
+프롬프트 버전:
+    v1  VLM에게 결론(수업/자습/빈 강의실)을 직접 묻는다
+    v2  VLM에게는 사진에 보이는 사실(중앙 모니터 화면, 인원)만 묻고, 결론은 규칙으로 낸다
+        규칙: 인원 0 → 빈 강의실 / 중앙 모니터에 수업 자료·프로그램 → 수업 / 그 밖(바탕화면·꺼짐) → 자습
+        (정답을 매긴 사람의 기준: "중앙 모니터에 바탕화면이 아닌 수업 자료가 떠 있으면 수업")
+    v3  v2와 같은 질문이지만, 사진 전체 대신 미러링 모니터가 있는 띠(MONITOR_BAND)만 원본 해상도로 잘라서 보여준다
+        v2에서 모니터가 너무 작게 보여 UNKNOWN이 18/57장 나왔기 때문. 인원은 이 띠로 셀 수 없어서 --only-people 과 함께 쓴다
+    v4  v3와 같은 사진(모니터 띠)·같은 선택지·같은 규칙. 답변 양식만 바꿨다
+        2B 모델이 v3 양식 {"front_monitor": "CONTENT" | "DESKTOP" | ...}을 그대로 베껴 써서 JSON 실패(Qwen3.5-2B 42/57)가 났기 때문
 
 결과:
-    data/vlm/<모델>_<정밀도>_<장비>.csv   사진마다 정답, 예측, 모델 원문, 걸린 시간
+    data/vlm/<모델>_<정밀도>_<장비>_<프롬프트>.csv   사진마다 정답, 예측, 모델 원문, 걸린 시간
     화면 출력: 정확도(분모 포함), 상태별 결과, JSON 준수율, 평균 시간, 최대 메모리
 """
 
@@ -35,7 +47,7 @@ LONG_EDGE = 1280   # 광각 원본(3632x1632)을 이 길이로 줄여 넣는다.
 CODE_TO_STATE = {"CLASS": "수업", "SELF_STUDY": "자습", "EMPTY": "빈 강의실", "UNKNOWN": "모름"}
 STATES = ["수업", "자습", "빈 강의실"]   # 채점 대상
 
-PROMPT = """This is a photo from a wide-angle CCTV camera at the back of a university classroom.
+PROMPT_V1 = """This is a photo from a wide-angle CCTV camera at the back of a university classroom.
 The front of the room has a large monitor used instead of a whiteboard.
 
 Classify the current state of the classroom:
@@ -46,6 +58,70 @@ Classify the current state of the classroom:
 
 Answer with JSON only, no other text:
 {"state": "CLASS" | "SELF_STUDY" | "EMPTY" | "UNKNOWN", "people": <number of visible people>}"""
+
+# v2: 결론 대신 "보이는 사실"만 묻는다.
+# 수업 여부는 시간표처럼 사진 밖의 정보에도 달려 있어서, 사진만 보는 VLM에게 결론을 맡기면 근거 없이 찍게 된다.
+# 중앙 모니터 화면이 바탕화면인지 수업 자료인지는 사진에 보이고, 규칙으로는 구분하기 어려워 VLM이 맡기 좋다.
+PROMPT_V2 = """This is a photo from a wide-angle CCTV camera at the back of a university computer lab.
+In the middle of the room, there are monitors mounted high above the students' heads, facing each other.
+These raised monitors mirror the instructor's computer, so they all show the same screen.
+They are NOT the students' own desk monitors.
+
+Look ONLY at those raised mirroring monitors above the students and report what they show:
+- CONTENT: lecture material, slides, code, a document or a running program
+- DESKTOP: a computer desktop screen (wallpaper with icons), a login or lock screen
+- OFF: the screens are black or turned off
+- UNKNOWN: you cannot see them clearly
+
+Also count the people visible in the room.
+
+Answer with JSON only, no other text:
+{"front_monitor": "CONTENT" | "DESKTOP" | "OFF" | "UNKNOWN", "people": <number of visible people>}"""
+
+# v3: 미러링 모니터가 있는 띠만 잘라서 보여준다. 사람 수는 셀 수 없으므로 묻지 않는다
+PROMPT_V3 = """This image is a horizontal strip cropped from a CCTV photo of a university computer lab.
+It shows several monitors mounted above the students' heads. They usually mirror the instructor's computer,
+but different monitors may show different screens. Check EVERY monitor in the image.
+
+Report what the monitors show:
+- CONTENT: at least one monitor shows lecture material, slides, code, a document, a running program,
+  or handwriting / drawings (digital whiteboard notes)
+- DESKTOP: every visible monitor shows only a computer desktop (wallpaper with icons), a login or lock screen
+- OFF: every monitor is black or turned off
+- UNKNOWN: you cannot see the screens clearly
+
+If even one monitor shows CONTENT, answer CONTENT.
+
+Answer with JSON only, no other text:
+{"front_monitor": "CONTENT" | "DESKTOP" | "OFF" | "UNKNOWN"}"""
+
+# v4: v3와 같은 사진(모니터 띠)·같은 선택지 정의. 답변 양식만 바꿨다
+# 2B 모델이 v3의 양식 {"front_monitor": "CONTENT" | "DESKTOP" | ...}를 그대로 베껴 써서
+# JSON 실패(Qwen3.5-2B 42/57)가 났기 때문. 한 칸에 여러 값을 나열하지 않고, 고를 값을 자리표시자로 둔다
+PROMPT_V4 = """This image is a horizontal strip cropped from a CCTV photo of a university computer lab.
+It shows several monitors mounted above the students' heads. They usually mirror the instructor's computer,
+but different monitors may show different screens. Check EVERY monitor in the image.
+
+Decide which ONE of these codes describes the monitors:
+- CONTENT: at least one monitor shows lecture material, slides, code, a document, a running program,
+  or handwriting / drawings (digital whiteboard notes)
+- DESKTOP: every visible monitor shows only a computer desktop (wallpaper with icons), a login or lock screen
+- OFF: every monitor is black or turned off
+- UNKNOWN: you cannot see the screens clearly
+
+If even one monitor shows CONTENT, choose CONTENT.
+
+Reply with one JSON object and nothing else.
+Replace <CODE> with exactly one of the four codes above. Do not list several codes.
+{"front_monitor": "<CODE>"}"""
+PROMPTS = {"v1": PROMPT_V1, "v2": PROMPT_V2, "v3": PROMPT_V3, "v4": PROMPT_V4}
+
+# v3·v4에서 잘라낼 범위 (301호 광각 CCTV 5 원본 3632x1632 기준). 미러링 모니터 8대가 모두 이 띠 안에 있다.
+# 2026-12-03 눈금 사진(grid_cam5.jpg)으로 정함. 카메라가 움직이면 다시 정해야 한다
+MONITOR_BAND = (300, 500, 3000, 1000)
+MONITOR_CODES = {"CONTENT", "DESKTOP", "OFF", "UNKNOWN"}
+# 모니터 띠만 잘라서 보여주는 버전. 이 버전들은 사진 전체가 아니라 MONITOR_BAND만 쓰고, 인원을 묻지 않는다
+CROP_VERSIONS = {"v3", "v4"}
 
 
 # ──────────────────────────────────────────────
@@ -89,35 +165,63 @@ def load_model(model_id: str, device: str, quant: str):
 # ──────────────────────────────────────────────
 # 한 장 판정
 # ──────────────────────────────────────────────
-def load_image(path: str) -> Image.Image:
+def load_image(path: str, version: str) -> Image.Image:
     image = Image.open(path).convert("RGB")
+    if version in CROP_VERSIONS:
+        # 줄이지 않고 원본 해상도로 띠만 자른다. 모니터 화면 내용(바탕화면인지 자료인지)을 읽을 수 있게 하기 위함
+        return image.crop((MONITOR_BAND))
     image.thumbnail((LONG_EDGE, LONG_EDGE))
     return image
 
 
 @torch.inference_mode()
-def ask(processor, model, image: Image.Image) -> str:
-    messages = [{"role": "user", "content": [{"type": "image", "image": image}, {"type": "text", "text": PROMPT}]}]
+def ask(processor, model, image: Image.Image, prompt: str) -> str:
+    messages = [{"role": "user", "content": [{"type": "image", "image": image}, {"type": "text", "text": prompt}]}]
     inputs = processor.apply_chat_template(
         messages, add_generation_prompt=True, tokenize=True, return_dict=True, return_tensors="pt",
+        enable_thinking=False,   # 생각하는 글 없이 바로 답하게 (Qwen3.5-4B는 기본이 생각 모드라 JSON 전에 잘렸음)
     ).to(model.device)
     # 분류라서 매번 같은 답이 나오게 무작위 샘플링을 끈다 (greedy). 같은 사진 → 같은 답이어야 비교가 된다
     output = model.generate(**inputs, max_new_tokens=64, do_sample=False)
     return processor.decode(output[0][inputs["input_ids"].shape[-1]:], skip_special_tokens=True).strip()
 
 
-def parse_answer(text: str) -> tuple[str | None, int | None]:
-    """모델 원문 → (상태, 인원). JSON을 지키지 않았으면 상태 None."""
-    match = re.search(r"\{.*?\}", text, re.S)   # 앞뒤에 다른 글이나 ```json 이 붙어도 중괄호 부분만 꺼낸다
+def parse_json(text: str) -> dict | None:
+    """모델 원문에서 JSON 부분만 꺼낸다. 앞뒤에 다른 글이나 ```json 이 붙어도 중괄호 부분만 읽는다."""
+    match = re.search(r"\{.*?\}", text, re.S)
     if not match:
-        return None, None
+        return None
     try:
-        data = json.loads(match.group(0))
+        return json.loads(match.group(0))
     except json.JSONDecodeError:
-        return None, None
-    state = CODE_TO_STATE.get(str(data.get("state", "")).upper())
+        return None
+
+
+def parse_answer(text: str, version: str) -> tuple[str | None, int | None, str | None]:
+    """모델 원문 → (상태, 인원, 모니터). JSON을 지키지 않았으면 상태 None.
+
+    v1: 모델이 답한 상태를 그대로 쓴다
+    v2: 모델이 본 사실(모니터, 인원)로 규칙을 적용해 상태를 만든다
+    """
+    data = parse_json(text)
+    if data is None:
+        return None, None, None
     people = data.get("people")
-    return state, people if isinstance(people, int) else None
+    people = people if isinstance(people, int) else None
+
+    if version == "v1":
+        return CODE_TO_STATE.get(str(data.get("state", "")).upper()), people, None
+
+    monitor = str(data.get("front_monitor", "")).upper()
+    if monitor not in MONITOR_CODES:
+        return None, people, None
+    if version == "v2" and people == 0:   # v3·v4는 띠만 보여줘서 인원을 모른다 (--only-people 전제)
+        state = "빈 강의실"
+    elif monitor == "CONTENT":
+        state = "수업"
+    else:
+        state = "자습"
+    return state, people, monitor
 
 
 # ──────────────────────────────────────────────
@@ -135,6 +239,10 @@ def report(rows: list[dict]) -> None:
     # 기준선: 가장 많은 정답 하나만 계속 말해도 나오는 정확도. 이것보다 높아야 의미가 있다
     most, most_n = Counter(r["정답"] for r in scored).most_common(1)[0]
     print(f"기준선 (항상 '{most}'라고 답하기): {most_n / len(scored) * 100:.1f}%")
+    # 균형 정확도: 정답별 맞힘 비율의 평균. 한쪽으로만 찍으면 (클래스가 2개면) 50%가 나와서 티가 난다
+    recalls = [sum(r["예측"] == s for r in scored if r["정답"] == s) / n
+               for s in STATES if (n := sum(r["정답"] == s for r in scored))]
+    print(f"균형 정확도: {sum(recalls) / len(recalls) * 100:.1f}%")
 
     print("\n정답별 (맞힘 / 전체) 와 틀린 예측:")
     for state in STATES:
@@ -153,7 +261,16 @@ def report(rows: list[dict]) -> None:
     unknown_rows = [r for r in rows if r["정답"] == "모름"]
     if unknown_rows:
         print("\n정답 '모름' 사진에 대한 모델 답 (참고): "
-              + ", ".join(f"{r['시각']}→{r['예측'] or 'JSON 실패'}" for r in unknown_rows))
+              + ", ".join(f"{r['시각']}→{r['예측'] or 'JSON 실패'}" + (f"({r['모니터']})" if r.get("모니터") else "")
+                          for r in unknown_rows))
+
+    # v2: 모델이 본 모니터 상태별로 정답이 어떻게 나뉘는지 (규칙이 맞는지 확인용)
+    if any(r.get("모니터") for r in rows):
+        print("\n모델이 본 중앙 모니터 → 정답 분포:")
+        for monitor in ["CONTENT", "DESKTOP", "OFF", "UNKNOWN"]:
+            group = [r for r in rows if r.get("모니터") == monitor]
+            if group:
+                print(f"  {monitor:<8} {len(group):>3}장  " + ", ".join(f"{k} {v}" for k, v in Counter(r["정답"] for r in group).items()))
 
 
 def main() -> None:
@@ -162,16 +279,26 @@ def main() -> None:
     parser.add_argument("--model", required=True, help="Hugging Face 모델 ID (예: Qwen/Qwen3.5-2B)")
     parser.add_argument("--quant", choices=["none", "8bit", "4bit"], default="none")
     parser.add_argument("--limit", type=int, help="앞에서부터 이 장수만 (처음 돌려볼 때 확인용)")
+    parser.add_argument("--only-people", action="store_true",
+                        help="정답이 수업·자습인 사진만 (사람 있음/없음은 YOLO가 맡기 때문)")
+    parser.add_argument("--prompt", choices=list(PROMPTS), default="v1",   # PROMPTS에 추가하면 자동으로 선택지에 들어간다
+                        help="v1: 결론을 묻기, v2: 모니터·인원만 묻고 규칙으로 판단, v3: 모니터 띠만 잘라서 묻기, "
+                             "v4: v3와 같고 답변 양식만 바꿈")
     args = parser.parse_args()
 
     with open(args.labels, encoding="utf-8-sig") as f:
         labels = [r for r in csv.DictReader(f) if r["상태"]]
+    if args.prompt in CROP_VERSIONS and not args.only_people:
+        raise SystemExit(f"{args.prompt}는 모니터 띠만 보여줘서 사람 수를 알 수 없습니다. --only-people 과 함께 실행하세요.")
+    if args.only_people:
+        labels = [r for r in labels if r["상태"] in ("수업", "자습")]
     if args.limit:
         labels = labels[: args.limit]
 
     device = pick_device()
     print(f"모델 {args.model} / 정밀도 {args.quant if args.quant != 'none' else 'bf16'} / 장비 {device} ({platform.node()})")
-    print(f"사진 {len(labels)}장, 입력 긴 변 {LONG_EDGE}px")
+    size = f"모니터 영역 {MONITOR_BAND} 원본 해상도" if args.prompt in CROP_VERSIONS else f"긴 변 {LONG_EDGE}px"
+    print(f"사진 {len(labels)}장, 입력 {size}, 프롬프트 {args.prompt}")
     if device == "mps":
         print("※ 맥북 결과: 정확도만 참고. 속도·메모리는 3050·5060에서 다시 잰다")
 
@@ -181,15 +308,16 @@ def main() -> None:
 
     rows = []
     for i, label in enumerate(labels, start=1):
-        image = load_image(label["파일"])
+        image = load_image(label["파일"], args.prompt)
         start = time.perf_counter()
-        text = ask(processor, model, image)
+        text = ask(processor, model, image, PROMPTS[args.prompt])
         seconds = time.perf_counter() - start
-        state, people = parse_answer(text)
-        rows.append({"시각": label["시각"], "정답": label["상태"], "예측": state, "모델인원": people,
+        state, people, monitor = parse_answer(text, args.prompt)
+        rows.append({"시각": label["시각"], "정답": label["상태"], "예측": state, "모니터": monitor, "모델인원": people,
                      "정답인원": label.get("인원", ""), "원문": text, "초": round(seconds, 2), "파일": label["파일"]})
         mark = "" if state == label["상태"] or label["상태"] == "모름" else "  ✗"
-        print(f"[{i}/{len(labels)}] {label['시각']} 정답 {label['상태']:<5} 예측 {state or 'JSON 실패':<5} {seconds:.1f}초{mark}")
+        seen = f" (모니터 {monitor})" if monitor else ""
+        print(f"[{i}/{len(labels)}] {label['시각']} 정답 {label['상태']:<5} 예측 {state or 'JSON 실패':<5}{seen} {seconds:.1f}초{mark}")
 
     report(rows)
     if device == "cuda":
@@ -197,7 +325,7 @@ def main() -> None:
 
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     precision = args.quant if args.quant != "none" else "bf16"
-    out = OUT_DIR / f"{args.model.replace('/', '_')}_{precision}_{device}.csv"
+    out = OUT_DIR / f"{args.model.replace('/', '_')}_{precision}_{device}_{args.prompt}.csv"
     with open(out, "w", newline="", encoding="utf-8-sig") as f:
         writer = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
         writer.writeheader()
