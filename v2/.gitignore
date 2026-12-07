@@ -6,3 +6,5 @@ data/**/*.png
 data/**/*.mp4
 data/review/
 data/review_monitor/
+# 조명 검토 CSV·HTML (check_light.py, scripts/light_review_pack.py). 사진 경로와 판정 기록이라 커밋하지 않는다
+data/light/
