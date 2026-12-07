@@ -15,7 +15,7 @@ uv run python -m pytest
 1. 저장소 루트 `.env`에 `DATA_ROOT`를 적는다 (`.env.example` 참고). 매번 `--root`로 줘도 된다.
 2. `config/cameras.json`에 강의실별로 "폴더 이름 → 카메라 ID" 매핑을 날짜 구간별로 적는다.
    - 날짜가 `"미정"`이면 그 강의실은 읽히지 않는다 (번호를 잘못 붙인 채 판정하지 않기 위함).
-   - 301호는 아래 `contact_sheet`로 번호가 바뀐 날짜를 확인한 뒤 채운다.
+   - 301호: 바뀐 뒤 매핑은 아래 `roi_overlay_grid`로 확인했다(2026-12-07). 바뀐 날짜는 아직 `"미정"`이라 그동안은 `--raw`로만 통계를 본다.
 
 ### 스냅샷 통계 (분모 확인)
 ```bash
@@ -30,6 +30,12 @@ uv run python -m scripts.inspect_frames --room 301 --every-minutes 60 # 정시 �
 uv run python -m scripts.contact_sheet --room 301 --at 12:00
 ```
 행 = 날짜, 열 = 카메라 폴더. `v2/data/contact_sheets/`에 저장된다 (학생이 찍힐 수 있어 커밋 안 됨).
+
+### 좌석 ROI × 폴더 격자 (어느 폴더가 어느 카메라인지)
+```bash
+uv run python -m scripts.roi_overlay_grid --room 301 --day 2026-12-04 --at 07:00
+```
+행 = 좌석 ROI의 카메라(CCTV 1~4), 열 = 폴더(cam1~4). ROI가 의자·책상에 맞는 칸이 올바른 짝이다. `v2/data/roi_overlay/`에 저장된다.
 
 ### 코드에서 쓰기
 ```python
