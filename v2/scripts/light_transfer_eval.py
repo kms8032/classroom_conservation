@@ -22,6 +22,12 @@
     uv run python -m scripts.light_transfer_eval data/light/light_301_2026-11-30_2026-12-04_검토.csv
     uv run python -m scripts.light_transfer_eval <검토.csv> --suspect "2026-11-30 18:50" "2026-11-30 16:20"
     uv run python -m scripts.light_transfer_eval <검토.csv> --camera "CCTV 1"   # 예비 카메라
+    uv run python -m scripts.light_transfer_eval <검토.csv> --test-from 2026-12-03                 # 같은 시험 구간, 10월 기준값
+    uv run python -m scripts.light_transfer_eval <검토.csv> --test-from 2026-12-03 --fit-with-dec  # 12월 앞부분까지 넣은 기준값
+
+--test-from / --fit-with-dec (임시 시험, 2026-12-07): 12-05 이후 새 날짜가 없어서, 12월을 날짜로 나눈다.
+--test-from 이전 날짜는 채점하지 않고, --fit-with-dec를 주면 그 날짜들의 컬러 사진을 10월과 합쳐 기준값을 정한다.
+시험 날짜(12-03~)는 이미 한 번 결과를 본 날짜라 완전히 공정한 숫자는 아니다 → 결과는 "임시"로만 보고한다.
 
 --camera: 검토 CSV는 판정용 카메라(CCTV 4)로 만든 것이지만, 조명은 강의실 전체 상태라 같은 시각의
 정답을 다른 카메라에도 쓸 수 있다. 다른 카메라를 고르면 그 카메라의 같은 시각 사진(±SAME_SHOT_SEC)을
@@ -240,22 +246,39 @@ def main() -> None:
     parser.add_argument("csv", help="검토한 CSV (light_review_pack에서 내려받은 것)")
     parser.add_argument("--suspect", nargs="*", default=[], help='정답이 의심스러운 시각 "YYYY-MM-DD HH:MM" (빼고도 채점)')
     parser.add_argument("--camera", default="CCTV 4", help='채점할 카메라 논리 ID (기본 판정용 "CCTV 4", 예비 "CCTV 1")')
+    parser.add_argument("--test-from", type=date.fromisoformat, help="이 날짜부터만 채점 (YYYY-MM-DD)")
+    parser.add_argument("--fit-with-dec", action="store_true",
+                        help="--test-from 이전 12월 컬러 사진을 10월과 합쳐 기준값을 정한다")
     args = parser.parse_args()
+    if args.fit_with_dec and not args.test_from:
+        parser.error("--fit-with-dec는 --test-from과 함께 써야 합니다 (기준값을 정한 날짜로 채점하지 않기 위해)")
 
     mapping = CameraMapping.from_file()
     october = read_october(folder_of(mapping, args.camera, OCT_DAY))
-    rules = {}
-    for metric in METRICS:
-        rules[metric] = fit_threshold([(s["metrics"][metric], s["label"]) for s in october])
 
+    # 구간(segment)은 앞뒤 사진으로 전환 시각을 찾으므로, 날짜로 나누기 전에 전체로 붙인다
     december = read_december(Path(args.csv), set(args.suspect), args.camera, mapping)
     if any(not s["gray"] and s["metrics"] is None for s in december):
         raise SystemExit("12월 사진을 못 읽은 것이 있습니다 (외장 SSD 연결 확인)")
+    fit_pool, basis = october, f"10월 {args.camera} {len(october)}장"
+    if args.test_from:
+        before = [s for s in december if s["at"].date() < args.test_from]
+        december = [s for s in december if s["at"].date() >= args.test_from]
+        print(f"날짜 분할: 채점 {args.test_from} 이후 {len(december)}장 · 그 이전 {len(before)}장은 채점하지 않음")
+        if args.fit_with_dec:
+            # 적외선 사진은 규칙(적외선=꺼짐)으로 정해져 지표값이 판정에 쓰이지 않고,
+            # CCTV 4 행은 적외선 사진의 지표를 재지 않았으므로 컬러 사진만 더한다
+            added = [s for s in before if not s["gray"]]
+            fit_pool = october + added
+            basis += f" + 12월 {before[0]['at']:%m-%d}~{before[-1]['at']:%m-%d} 컬러 {len(added)}장"
+    rules = {}
+    for metric in METRICS:
+        rules[metric] = fit_threshold([(s["metrics"][metric], s["label"]) for s in fit_pool])
     n_seg = {seg: sum(s["segment"] == seg for s in december) for seg in SEGMENTS}
     print(f"12월: 채점 {len(december)}장 · " + ", ".join(f"{k} {v}" for k, v in n_seg.items()))
 
     clean = [s for s in december if not s["suspect"]]
-    print(f"\n== 지표별 (기준값은 10월 {args.camera} 정답으로만 정함) ==")
+    print(f"\n== 지표별 (기준값: {basis}) ==")
     for metric, (t, d) in rules.items():
         preds = [predict(s, metric, t, d) for s in december]
         sign = ">=" if d > 0 else "<"
