@@ -6,3 +6,5 @@ data/**/*.png
 data/**/*.mp4
 data/review/
 data/review_monitor/
+# 구역 ROI 그리기 HTML (scripts/roi_draw_pack.py). 사진이 HTML 안에 base64로 들어 있어 *.jpg 규칙에 안 걸린다
+data/roi/
