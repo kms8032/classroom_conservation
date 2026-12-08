@@ -1,8 +1,9 @@
 """
 presence/person_count.py 시험.
 
-직접 작성하는 세 함수(anchor_point, occupied_seats, count_in_zones)가 아직 NotImplementedError면
-그 테스트는 실패 대신 "건너뜀(skipped)"으로 보인다. 함수를 채우면 자동으로 통과/실패가 나온다.
+todo(): 함수가 NotImplementedError면 실패 대신 "건너뜀(skipped)"으로 보이게 한다.
+세 핵심 함수(anchor_point, occupied_seats, count_in_zones)를 뼈대만 두고 작성하던 때 쓴 장치이고,
+지금은 모두 작성되어 있어 건너뛰는 테스트가 없어야 한다.
     cd v2 && uv run python -m pytest tests/test_person_count.py -v
 """
 
@@ -101,6 +102,16 @@ def test_좌석_밖의_점은_세지_않음():
 def test_좌석_여러_카메라_합집합():
     points = {"CCTV 3": [(5, 5)], "CCTV 4": [(15, 5)]}
     assert todo(occupied_seats, points, SEAT_ROIS) == {"7", "9"}
+
+
+def test_좌석_경계선_위의_점은_한_좌석만():
+    # (10, 5)는 7번(SQUARE_A)과 12번(SQUARE_B)이 맞닿은 선 위 → 한 사람이 두 좌석이 되면 안 된다
+    assert len(todo(occupied_seats, {"CCTV 3": [(10, 5)]}, SEAT_ROIS)) == 1
+
+
+def test_구역_경계선_위의_점은_한_구역만():
+    zones = {"A": [[0, 0], [10, 0], [10, 10], [0, 10]], "B": [[10, 0], [20, 0], [20, 10], [10, 10]]}
+    assert sum(todo(count_in_zones, [(10, 5)], zones).values()) == 1
 
 
 def test_좌석_ROI가_없는_카메라는_무시():

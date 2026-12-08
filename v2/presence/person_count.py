@@ -54,7 +54,7 @@ class CountResult:
 
 
 # ──────────────────────────────────────────────
-# 직접 작성할 함수 (tests/test_person_count.py가 통과하면 끝)
+# 판정의 핵심 세 함수 (2026-12-08 사용자 요청으로 Claude가 작성. 이유는 각 함수 주석)
 # ──────────────────────────────────────────────
 
 def anchor_point(det: Detection, method: str = "bbox_center") -> Point:
@@ -69,11 +69,26 @@ def anchor_point(det: Detection, method: str = "bbox_center") -> Point:
                        - 둘 다 안 보이거나 det.keypoints가 None이면 bbox 중심으로 대신한다
       그 밖의 값  : ValueError
 
-    힌트
-      - bbox 중심은 geometry.roi.bbox_center를 쓴다
-      - det.keypoints[LEFT_HIP]는 (x, y, 신뢰도) 튜플이다
+    엉덩이를 비교 후보로 두는 이유: 앉은 사람은 상체가 책상·모니터에 가려 bbox가 위쪽으로 짧아지기 쉽다.
+    그러면 bbox 중심이 의자보다 앞(책상 쪽)으로 올라가 이웃 좌석 ROI에 들어갈 수 있다.
+    엉덩이는 실제로 의자에 닿는 곳이라 좌석 위치를 더 정확히 가리킬 수 있다 → 정답지로 두 방식을 비교한다.
     """
-    raise NotImplementedError("anchor_point를 작성해 주세요")
+    # 모르는 방식은 조용히 bbox 중심으로 넘기지 않고 멈춘다 (오타가 "비교 결과"로 둔갑하지 않게)
+    if method not in ANCHORS:
+        raise ValueError(f"알 수 없는 기준점 방식입니다: {method!r} (사용 가능: {', '.join(ANCHORS)})")
+
+    center = bbox_center(det.x1, det.y1, det.x2, det.y2)
+    if method == "bbox_center" or det.keypoints is None:
+        return center   # pose가 아닌 모델이면 키포인트가 없다 → bbox 중심으로 대신
+
+    # 신뢰도가 낮은 키포인트는 모델이 "여기쯤일 것"이라고 추측한 값이라 쓰지 않는다 (가려진 엉덩이)
+    hips = [det.keypoints[i] for i in (LEFT_HIP, RIGHT_HIP) if det.keypoints[i][2] >= KEYPOINT_MIN]
+    if not hips:
+        return center
+    # 둘 다 보이면 가운데, 하나만 보이면 그 점 (평균을 내면 두 경우를 한 식으로 처리할 수 있다)
+    x = sum(h[0] for h in hips) / len(hips)
+    y = sum(h[1] for h in hips) / len(hips)
+    return x, y
 
 
 def occupied_seats(points_by_camera: dict[str, list[Point]],
@@ -89,10 +104,22 @@ def occupied_seats(points_by_camera: dict[str, list[Point]],
       - 한 좌석에 기준점이 여러 개여도 그 좌석은 한 번만 들어간다
       - seat_rois에 없는 카메라의 점은 무시한다
 
-    힌트: geometry.roi.is_point_in_polygon(x, y, polygon)
-    생각해 볼 것: 한 점이 이웃한 두 좌석의 경계 위에 있으면 두 좌석 모두 "있음"이 된다. 괜찮은가?
+    경계 위의 점: is_point_in_polygon은 경계를 "안"으로 본다. 이웃 좌석은 경계선을 나눠 쓰므로
+    선 위의 점은 두 좌석 모두에 들어갈 수 있다. 인원을 셀 때 한 사람이 두 좌석이 되면 1명이 2명이 되므로,
+    **점 하나는 처음 맞은 좌석 하나에만 넣는다.** 어느 좌석이 되는지는 설정 파일의 좌석 순서를 따른다
+    (인원 수에는 영향이 없고, 좌석별 착석(기능 5)에서는 경계 위 사람이 한쪽 좌석으로만 잡힌다).
     """
-    raise NotImplementedError("occupied_seats를 작성해 주세요")
+    seats: set[str] = set()   # 집합이라 같은 좌석을 여러 번 넣어도 한 번만 남는다 (12번 겹침, 한 좌석 두 사람)
+    for camera, points in points_by_camera.items():
+        rois = seat_rois.get(camera)
+        if not rois:
+            continue   # 좌석 ROI가 없는 카메라(광각 등)의 점은 좌석 판정에 쓰지 않는다
+        for x, y in points:
+            for seat_id, polygon in rois.items():
+                if is_point_in_polygon(x, y, polygon):
+                    seats.add(seat_id)
+                    break   # 점 하나 = 사람 하나 = 좌석 하나 (위 docstring)
+    return seats
 
 
 def count_in_zones(points: list[Point], zones: dict[str, list[list[int]]]) -> dict[str, int]:
@@ -101,10 +128,17 @@ def count_in_zones(points: list[Point], zones: dict[str, list[list[int]]]) -> di
     zones: {"교탁": 다각형, "복도": 다각형}
     규칙
       - 모든 구역 이름이 결과에 있어야 한다 (사람이 없으면 0)
-      - 점 하나는 들어 있는 구역마다 센다 (구역끼리 겹치지 않게 그렸다고 가정)
+      - 점 하나는 구역 하나에만 센다 (교탁·복도가 맞닿은 경계 위의 사람을 두 번 세지 않게. occupied_seats와 같은 이유)
       - 어느 구역에도 없는 점은 세지 않는다 (좌석 카메라가 맡는 곳이거나 강의실 밖)
     """
-    raise NotImplementedError("count_in_zones를 작성해 주세요")
+    # 0으로 먼저 채워 두는 이유: 사람이 없는 구역도 결과 표에 칸이 있어야 묶음끼리 비교할 수 있다
+    counts = {name: 0 for name in zones}
+    for x, y in points:
+        for name, polygon in zones.items():
+            if is_point_in_polygon(x, y, polygon):
+                counts[name] += 1
+                break
+    return counts
 
 
 # ──────────────────────────────────────────────
