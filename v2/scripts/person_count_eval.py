@@ -4,6 +4,9 @@
 정답: scripts/make_count_sheet.py로 만들고 사람이 센 엑셀 (인원 / 교탁 / 복도).
       2026-12-08 정답은 "ROI 기준"이다: 좌석 ROI(CCTV 1~4) + 교탁·복도 구역(CCTV 5) 안의 사람만 셌다.
       → 이 채점은 "검출 + 기준점 판정"의 정확도이고, ROI 밖 사람을 놓치는 오차는 재지 않는다.
+      "인원" 칸의 뜻 (--count-means):
+        total: 좌석 + 교탁 + 복도 총합 (정답지 "기준" 시트의 규칙)
+        seat : 좌석만 (2026-12-08 정답지는 이렇게 적었다 → 총합 = 인원 + 교탁 + 복도)
 
 조합 (조합 수 = 좌석 imgsz × 광각 방식 × conf × 기준점):
   좌석 카메라 imgsz : 640, 1280
@@ -67,8 +70,14 @@ def nfc(value):
     return unicodedata.normalize("NFC", value) if isinstance(value, str) else value
 
 
-def read_truth(folder: Path) -> dict[datetime, dict]:
-    """정답지 폴더의 xlsx → {묶음 시각: {"total", "교탁", "복도", "memo"}}. 빈 '인원'은 뺀다."""
+COUNT_MEANS = "seat"   # 2026-12-08 정답지: "인원"에 좌석 인원만 적음 (사용자 확인)
+
+
+def read_truth(folder: Path, count_means: str = COUNT_MEANS) -> dict[datetime, dict]:
+    """정답지 폴더의 xlsx → {묶음 시각: {"total", "seat", "교탁", "복도", "memo"}}. 빈 '인원'은 뺀다.
+    count_means: "인원" 칸이 총합("total")인지 좌석만("seat")인지. 둘을 섞으면 교탁·복도 사람만큼 정답이 틀어진다."""
+    if count_means not in ("total", "seat"):
+        raise ValueError(f"count_means는 total/seat 중 하나: {count_means}")
     path = next(p for p in folder.iterdir() if p.suffix == ".xlsx" and not p.name.startswith("~$"))
     wb = load_workbook(path, data_only=True)
     ws = next((wb[n] for n in wb.sheetnames if nfc(n) == "정답"), wb.worksheets[0])   # 맥에서 다시 저장하면 "시트1"
@@ -81,8 +90,10 @@ def read_truth(folder: Path) -> dict[datetime, dict]:
         day, at = row[col["날짜"]], row[col["시각"]]
         day = day.date() if isinstance(day, datetime) else datetime.fromisoformat(str(day)).date()
         at = at if isinstance(at, time) else time.fromisoformat(str(at)[:5])
+        count, desk, aisle = int(row[col["인원"]]), int(row[col["교탁"]] or 0), int(row[col["복도"]] or 0)
+        seat = count if count_means == "seat" else count - desk - aisle
         truth[datetime.combine(day, at)] = {
-            "total": int(row[col["인원"]]), "교탁": int(row[col["교탁"]] or 0), "복도": int(row[col["복도"]] or 0),
+            "total": seat + desk + aisle, "seat": seat, "교탁": desk, "복도": aisle,
             "memo": nfc(row[col["메모"]]) or "",
         }
     return truth
@@ -133,10 +144,13 @@ def main() -> None:
     parser.add_argument("labels", type=Path, help="정답지 폴더 (make_count_sheet 결과)")
     parser.add_argument("--room", default="301")
     parser.add_argument("--root", help="스냅샷 최상위 폴더 (안 주면 .env의 DATA_ROOT)")
+    parser.add_argument("--count-means", choices=["total", "seat"], default=COUNT_MEANS,
+                        help="정답지 '인원' 칸이 총합인지 좌석만인지")
     parser.add_argument("--no-cache", action="store_true", help="검출 캐시를 무시하고 YOLO를 다시 돌린다")
     args = parser.parse_args()
 
-    truth = read_truth(args.labels)
+    truth = read_truth(args.labels, args.count_means)
+    print(f"정답지 '인원' 칸 = {args.count_means}")
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     tag = args.labels.name
     cache_path = OUT_DIR / f"cache_{tag}.pkl"
@@ -161,6 +175,7 @@ def main() -> None:
         for name, part in (("전체", complete), ("1명 이상", with_people)):
             row[f"{name} 정확"] = rate(sum(diff[k] == 0 for k in part), len(part))
             row[f"{name} ±1"] = rate(sum(abs(diff[k]) <= 1 for k in part), len(part))
+        row["좌석 정확"] = rate(sum(preds[k].seated == truth[k]["seat"] for k in complete), len(complete))
         row["많게 셈"] = sum(d > 0 for d in diff.values())
         row["적게 셈"] = sum(d < 0 for d in diff.values())
         for zone in ("교탁", "복도"):

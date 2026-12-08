@@ -77,7 +77,7 @@ def main() -> None:
             continue
         p = predict(entry, seat_rois, zones, *BASELINE)
         t = truth[k]
-        seat_truth = t["total"] - t["교탁"] - t["복도"]
+        seat_truth = t["seat"]
         if p.seated != seat_truth:
             wrong[k] = (t, p, seat_truth)
     print(f"좌석 인원이 틀린 묶음 {len(wrong)}개")
@@ -101,8 +101,8 @@ def main() -> None:
                            zones[WIDE_CAMERA].polygons, (255, 160, 0), conf, anchor)
         wide = cv2.resize(wide, (TILE_W * 2, int(TILE_W * 2 * wide.shape[0] / wide.shape[1])), interpolation=cv2.INTER_AREA)
         sheet = np.vstack([np.hstack(tiles[:2]), np.hstack(tiles[2:]), wide])
-        text(sheet, f"{k:%m-%d %H:%M}  truth seat {seat_truth} / desk {t['교탁']} / aisle {t['복도']}   "
-                    f"pred seat {p.seated} / desk {p.zone_counts.get('교탁', 0)} / aisle {p.zone_counts.get('복도', 0)}   "
+        text(sheet, f"{k:%m-%d %H:%M}  truth total {t['total']} = seat {seat_truth} / desk {t['교탁']} / aisle {t['복도']}   "
+                    f"pred total {p.total} = seat {p.seated} / desk {p.zone_counts.get('교탁', 0)} / aisle {p.zone_counts.get('복도', 0)}   "
                     f"seats {' '.join(sorted(p.occupied_seats, key=int))}", 20, TILE_H * 2 - 20, 1.0, (0, 255, 255))
         name = f"{k:%Y-%m-%d_%H-%M}_seat{seat_truth}_pred{p.seated}.jpg"
         cv2.imwrite(str(out_dir / name), sheet, [cv2.IMWRITE_JPEG_QUALITY, 85])
