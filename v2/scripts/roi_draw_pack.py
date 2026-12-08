@@ -1,10 +1,15 @@
 """
-구역 ROI(교탁·복도 등) 그리기 도구 (feat/person-count). 좌표는 사람이 직접 그린다.
+구역 ROI(교탁·복도 등)와 좌석 ROI 그리기 도구 (feat/person-count). 좌표는 사람이 직접 그린다.
 
 두 단계로 쓴다.
   1) 만들기: 사진 1장을 넣은 HTML 한 파일을 만든다. 맥북 브라우저로 열어 클릭으로 다각형을 그리고
      "JSON 내려받기"를 누른다. (서버 없이 파일 하나로 동작 — 맥북에 파이썬 환경을 맞출 필요 없음)
-  2) 적용: 내려받은 JSON을 config/zones_<room>.json에 넣는다.
+  2) 적용: 내려받은 JSON을 config에 넣는다.
+     구역 → config/zones_<room>.json / 좌석(--seats) → config/classroom_<room>.json의 그 카메라 seat_lines
+
+좌석 모드(--seats): 지금 좌석 ROI를 불러와 꼭짓점을 끌어 옮기거나, 지우고 다시 찍는다.
+좌석 번호 목록(seat_ids)은 바꾸지 않는다 — 좌석이 어느 카메라에 보이는지는 그대로이고 경계만 고친다.
+classroom_<room>.json은 json.dumps(indent=2) 형식 그대로 다시 쓰므로 git diff에는 좌표만 바뀐다.
 
 좌표는 원본 사진 픽셀 기준으로 저장하고, image_size를 함께 적는다.
 사진 크기가 바뀌면 좌석 ROI처럼 비율대로 맞춰 쓰기 위함이다.
@@ -14,7 +19,9 @@
 
 실행 (v2 폴더에서):
     uv run python -m scripts.roi_draw_pack --camera "CCTV 5" --at "2026-12-04 07:00" --zones 교탁 복도
+    uv run python -m scripts.roi_draw_pack --seats --camera "CCTV 1" --at "2026-12-04 07:00"
     uv run python -m scripts.roi_draw_pack --apply ~/Downloads/zones_301_CCTV_5.json
+    uv run python -m scripts.roi_draw_pack --apply ~/Downloads/seats_301_CCTV_1.json
 """
 
 import argparse
@@ -28,11 +35,22 @@ import cv2
 
 from frames.snapshot_source import SnapshotSource
 from scripts.data_root import resolve_data_root
+from seat.seat_roi_loader import build_seat_rois, load_seat_rois, to_polygon_order
 
 V2 = Path(__file__).resolve().parent.parent
+
+# 사람이 그릴 때 따를 기준 (HTML 위에 보인다). 판정은 "사람 bbox 중심이 ROI 안"이므로 그 기준으로 적는다
+SEAT_GUIDE = ("좌석: 그 자리에 앉은 사람의 상체(bbox 중심이 오는 곳)와 의자가 들어가게, 옆 통로·뒤 좌석 바닥은 빼고 그린다. "
+              "이웃 좌석과 겹치지 않게 경계를 맞댄다. 볼록한 모양만 된다(오목하게 찍어도 저장할 때 볼록하게 감싸짐).")
+ZONE_GUIDE = ("구역: 좌석 카메라(CCTV 1~4)의 좌석 ROI가 이미 덮는 바닥은 빼고, 좌석 카메라가 못 보는 곳(교탁, 출입구, 가운데 통로)만 그린다. "
+              "같은 사람이 좌석과 구역에 두 번 세어지지 않게 하기 위함이다.")
 OUT_DIR = V2 / "data" / "roi"
 DISPLAY_W = 1600       # 브라우저에 보여 줄 폭. 클릭 좌표는 원본 픽셀로 바꿔 저장한다
 SEARCH_MIN = 10        # --at에서 이 시간(분) 안의 사진을 찾는다
+
+
+def classroom_path(room: str) -> Path:
+    return V2 / "config" / f"classroom_{room}.json"
 
 
 def zones_path(room: str) -> Path:
@@ -74,7 +92,8 @@ HTML = """<!DOCTYPE html>
 </style></head><body>
 <h3>__TITLE__</h3>
 <div class="help">구역 버튼을 고르고 사진을 클릭해 꼭짓점을 찍는다 (시계 방향이든 반대든 상관없음, 3점 이상).
- 되돌리기 = 마지막 점 지우기. 다 그리면 "JSON 내려받기" → 이 PC에서 --apply 로 적용.</div>
+ 이미 있는 꼭짓점은 끌어서 옮길 수 있다 (고른 구역의 점만). 되돌리기 = 마지막 점 지우기.
+ 다 그리면 "JSON 내려받기" → 이 PC에서 --apply 로 적용.<br>__GUIDE__</div>
 <div id="zones"></div>
 <button onclick="undo()">되돌리기</button>
 <button onclick="clearZone()">이 구역 지우기</button>
@@ -112,10 +131,24 @@ function draw() {
   buttons();
   document.getElementById("out").value = JSON.stringify(result(), null, 1);
 }
-cv.onclick = e => {
+// 고른 구역의 꼭짓점 근처(화면 10px)를 누르면 끌기, 아니면 클릭으로 새 점 추가
+let dragIndex = -1, moved = false;
+function toImage(e) {
   const r = cv.getBoundingClientRect();
-  zones[current].push([Math.round((e.clientX - r.left) * scale), Math.round((e.clientY - r.top) * scale)]);
-  draw();
+  return [Math.round((e.clientX - r.left) * scale), Math.round((e.clientY - r.top) * scale)];
+}
+cv.onmousedown = e => {
+  const [x, y] = toImage(e);
+  dragIndex = zones[current].findIndex(([px, py]) => Math.hypot(px - x, py - y) / scale < 10);
+  moved = false;
+};
+cv.onmousemove = e => {
+  if (dragIndex < 0) return;
+  zones[current][dragIndex] = toImage(e); moved = true; draw();
+};
+cv.onmouseup = e => {
+  if (dragIndex < 0) { zones[current].push(toImage(e)); draw(); }
+  dragIndex = -1;
 };
 function undo() { zones[current].pop(); draw(); }
 function clearZone() { zones[current] = []; draw(); }
@@ -125,7 +158,7 @@ function download() {
   if (bad.length) { alert("점이 3개 미만인 구역: " + bad.join(", ")); return; }
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([JSON.stringify(result(), null, 1)], { type: "application/json" }));
-  a.download = `zones_${META.room}_${META.camera.replace(" ", "_")}.json`;
+  a.download = `${META.kind}_${META.room}_${META.camera.replace(" ", "_")}.json`;
   a.click();
 }
 </script></body></html>
@@ -141,18 +174,29 @@ def make_page(args) -> None:
     ok, jpg = cv2.imencode(".jpg", shown, [cv2.IMWRITE_JPEG_QUALITY, 85])
     assert ok
 
-    # 이미 그린 구역이 있으면 불러와서 고칠 수 있게 한다 (처음부터 다시 그리지 않도록)
-    saved = load_zones(args.room).get(args.camera, {}).get("zones", {})
-    zones = {name: saved.get(name, []) for name in args.zones}
-    meta = {"room": args.room, "camera": args.camera, "photo": str(frame.path), "image_size": [width, height]}
+    if args.seats:
+        # 지금 좌석 ROI(테두리 순서로 정리된 것)를 불러와 끌어서 고치게 한다
+        seats = load_seat_rois(args.room).get(args.camera)
+        if not seats:
+            raise SystemExit(f"{args.camera}에는 좌석 ROI가 없습니다 (좌석 카메라: CCTV 1~4)")
+        zones = dict(sorted(seats.items(), key=lambda kv: int(kv[0])))
+        kind, guide = "seats", SEAT_GUIDE
+    else:
+        # 이미 그린 구역이 있으면 불러와서 고칠 수 있게 한다 (처음부터 다시 그리지 않도록)
+        saved = load_zones(args.room).get(args.camera, {}).get("zones", {})
+        zones = {name: saved.get(name, []) for name in args.zones}
+        kind, guide = "zones", ZONE_GUIDE
+    meta = {"kind": kind, "room": args.room, "camera": args.camera, "photo": str(frame.path),
+            "image_size": [width, height]}
 
     page = (HTML.replace("__TITLE__", f"{args.room}호 {args.camera} · {frame.captured_at:%Y-%m-%d %H:%M}")
                 .replace("__META__", json.dumps(meta, ensure_ascii=False))
                 .replace("__ZONES__", json.dumps(zones, ensure_ascii=False))
+                .replace("__GUIDE__", guide)
                 .replace("__DISPLAY_W__", str(DISPLAY_W))
                 .replace("__IMAGE__", base64.b64encode(jpg.tobytes()).decode()))
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    out = OUT_DIR / f"zones_{args.room}_{args.camera.replace(' ', '_')}.html"
+    out = OUT_DIR / f"{kind}_{args.room}_{args.camera.replace(' ', '_')}.html"
     out.write_text(page, encoding="utf-8")
     print(f"사진 {frame.path} ({width}x{height}) → {out}")
     print(f"맥북에서: rsync -av <이 PC>:{out} ~/Desktop/ && open ~/Desktop/{out.name}")
@@ -160,6 +204,9 @@ def make_page(args) -> None:
 
 def apply(path: Path) -> None:
     drawn = json.loads(path.expanduser().read_text(encoding="utf-8"))
+    if drawn.get("kind") == "seats":
+        apply_seats(drawn)
+        return
     zones = {name: pts for name, pts in drawn["zones"].items() if pts}   # 빈 구역은 넣지 않는다
     for name, pts in zones.items():
         if len(pts) < 3:
@@ -173,6 +220,37 @@ def apply(path: Path) -> None:
     print(f"{drawn['camera']}: {', '.join(f'{k} {len(v)}점' for k, v in zones.items())} → {out}")
 
 
+def apply_seats(drawn: dict) -> None:
+    """그린 좌석을 classroom_<room>.json의 그 카메라 seat_lines에 넣는다. 좌석 번호 목록은 바꾸지 않는다."""
+    path = classroom_path(drawn["room"])
+    config = json.loads(path.read_text(encoding="utf-8"))
+    camera = next((c for c in config["classrooms"][0]["cameras"] if c["name"] == drawn["camera"]), None)
+    if camera is None:
+        raise SystemExit(f"{path.name}에 {drawn['camera']}가 없습니다")
+
+    seats = drawn["zones"]
+    expected = {str(s) for s in camera["seat_ids"]}
+    if set(seats) != expected:
+        raise SystemExit(f"좌석 번호가 설정과 다릅니다: 설정 {sorted(expected, key=int)}, 그린 것 {sorted(seats, key=int)}")
+    short = [s for s, pts in seats.items() if len(pts) < 3]
+    if short:
+        raise SystemExit(f"점이 3개 미만인 좌석: {', '.join(short)} (지운 뒤 다시 찍지 않은 좌석)")
+
+    old = {s: [list(p) for p in pts] for s, pts in camera["seat_lines"].items()}
+    # HTML은 좌석을 테두리 순서로 정리해서 불러온다. 손대지 않은 좌석은 모양이 같으므로 원래 좌표를 그대로 둔다
+    # (그러지 않으면 점 순서만 바뀐 좌석까지 "바뀜"으로 잡히고 git diff가 커진다)
+    def same_shape(a, b):
+        return to_polygon_order(a) == to_polygon_order(b)
+    camera["seat_lines"] = {s: (old[s] if same_shape(old[s], seats[s]) else seats[s])
+                            for s in camera["seat_lines"]}   # 원래 좌석 순서 유지 (diff를 작게)
+    build_seat_rois(config)   # 저장 전에 loader 검사를 그대로 통과하는지 확인 (실패하면 ValueError로 멈춤)
+
+    # 원래 파일과 같은 형식(indent 2, 끝 줄바꿈 없음)으로 써서 git diff에 좌표만 보이게 한다
+    path.write_text(json.dumps(config, ensure_ascii=False, indent=2), encoding="utf-8")
+    changed = [s for s in seats if camera["seat_lines"][s] is not old[s]]
+    print(f"{drawn['camera']}: 좌석 {len(seats)}개 중 {len(changed)}개 바뀜 ({', '.join(changed) or '없음'}) → {path}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="구역 ROI 그리기 HTML 만들기 / 그린 결과 적용")
     parser.add_argument("--room", default="301")
@@ -180,6 +258,7 @@ def main() -> None:
     parser.add_argument("--camera", default="CCTV 5")
     parser.add_argument("--at", default="2026-12-04 07:00", help="이 시각에 가장 가까운 사진 (학생 없는 시각 권장)")
     parser.add_argument("--zones", nargs="+", default=["교탁", "복도"], help="그릴 구역 이름")
+    parser.add_argument("--seats", action="store_true", help="구역 대신 그 카메라의 좌석 ROI를 불러와 고친다")
     parser.add_argument("--apply", type=Path, help="HTML에서 내려받은 JSON을 config/zones_<room>.json에 넣는다")
     args = parser.parse_args()
     apply(args.apply) if args.apply else make_page(args)
