@@ -1,0 +1,174 @@
+"""
+같은 시각 묶음 하나에서 강의실 재실 인원을 센다 (기능 4, 기능정의서 "재실 인원").
+
+    인원 = (사람이 감지된 좌석 수, CCTV 1~4) + (교탁·복도 구역 안 사람 수, 광각 CCTV 5)
+
+흐름:
+    카메라별 Detection 목록
+      → split_by_conf      : 확정(≥0.5) / 애매(0.25~0.5). 애매는 세지 않고 따로 남긴다 (나중에 VLM 확인 대상)
+      → anchor_point       : 확정 검출마다 기준점 하나 (bbox 중심 또는 엉덩이 중간점)      ← 직접 작성
+      → occupied_seats     : 좌석 카메라의 기준점 → 사람이 있는 좌석 ID 집합 (카메라 합집합) ← 직접 작성
+      → count_in_zones     : 구역 카메라의 기준점 → 구역별 사람 수                         ← 직접 작성
+      → CountResult
+
+왜 좌석은 "사람 수"가 아니라 "좌석 수"로 세나?
+- 12번 좌석은 CCTV 3·4 두 카메라에 보인다. 카메라별 사람 수를 더하면 같은 사람을 두 번 센다.
+  좌석 ID 집합의 합집합을 쓰면 두 카메라가 같은 좌석을 봐도 한 번만 센다.
+- 대가: 한 좌석 ROI에 두 사람이 있으면 1명으로 센다. 오차 분류에서 이 경우를 따로 센다.
+
+이 파일은 판정만 한다. 사진을 읽거나 YOLO를 돌리지 않는다 (Detection만 받는다) → pytest에서 숫자로 시험할 수 있다.
+"""
+
+from dataclasses import dataclass, field
+
+from detect.person_detector import LEFT_HIP, RIGHT_HIP, Detection
+from geometry.roi import bbox_center, is_point_in_polygon
+from presence.zone_loader import Zones
+
+CONF_SURE = 0.5         # 이 이상이면 사람으로 확정 (CLAUDE.md·10월 실험과 같은 값)
+KEYPOINT_MIN = 0.5      # 키포인트 신뢰도가 이보다 낮으면 "안 보임"으로 본다 (10월 실험 KPT_MIN과 같은 값)
+SEAT_IMAGE_SIZE = (1920, 1080)   # 좌석 ROI(classroom_<room>.json)를 그린 사진 크기
+ANCHORS = ("bbox_center", "hip")
+
+Point = tuple[float, float]
+
+
+@dataclass
+class CountResult:
+    """묶음 하나의 인원 판정 결과."""
+
+    total: int                                  # 재실 인원 = seated + 구역 인원 합
+    occupied_seats: set[str]                    # 사람이 감지된 좌석 ID
+    zone_counts: dict[str, int]                 # 구역 이름 → 사람 수 (0명 구역도 넣는다)
+    ambiguous: dict[str, list[Detection]] = field(default_factory=dict)   # 카메라 → 세지 않은 애매 검출
+    missing: list[str] = field(default_factory=list)                      # 사진이 빠진 카메라
+
+    @property
+    def seated(self) -> int:
+        return len(self.occupied_seats)
+
+    @property
+    def is_complete(self) -> bool:
+        """빠진 카메라가 없으면 True. 빠진 카메라가 있으면 total은 '보이는 카메라 기준'이다."""
+        return not self.missing
+
+
+# ──────────────────────────────────────────────
+# 직접 작성할 함수 (tests/test_person_count.py가 통과하면 끝)
+# ──────────────────────────────────────────────
+
+def anchor_point(det: Detection, method: str = "bbox_center") -> Point:
+    """검출 하나 → 좌석·구역 판단에 쓸 기준점 (x, y).
+
+    method
+      "bbox_center": bbox 중심 (CLAUDE.md 확정 설계, 2026-11-03)
+      "hip"        : 엉덩이 키포인트 중간점. 왼쪽(LEFT_HIP)·오른쪽(RIGHT_HIP) 중
+                     신뢰도 ≥ KEYPOINT_MIN인 것만 쓴다.
+                       - 둘 다 보이면 두 점의 가운데
+                       - 하나만 보이면 그 점
+                       - 둘 다 안 보이거나 det.keypoints가 None이면 bbox 중심으로 대신한다
+      그 밖의 값  : ValueError
+
+    힌트
+      - bbox 중심은 geometry.roi.bbox_center를 쓴다
+      - det.keypoints[LEFT_HIP]는 (x, y, 신뢰도) 튜플이다
+    """
+    raise NotImplementedError("anchor_point를 작성해 주세요")
+
+
+def occupied_seats(points_by_camera: dict[str, list[Point]],
+                   seat_rois: dict[str, dict[str, list[list[int]]]]) -> set[str]:
+    """좌석 카메라별 기준점 → 사람이 있는 좌석 ID 집합.
+
+    points_by_camera: {"CCTV 3": [(x, y), ...], "CCTV 4": [...]}
+    seat_rois       : seat.seat_roi_loader.load_seat_rois() 결과 {"CCTV 3": {"12": 다각형, ...}, ...}
+
+    규칙
+      - 기준점이 그 카메라의 어떤 좌석 다각형 안(경계 포함)에 있으면 그 좌석은 사람이 있다
+      - 여러 카메라의 결과를 합집합으로 합친다 (12번처럼 두 카메라가 보는 좌석을 한 번만 세기 위함)
+      - 한 좌석에 기준점이 여러 개여도 그 좌석은 한 번만 들어간다
+      - seat_rois에 없는 카메라의 점은 무시한다
+
+    힌트: geometry.roi.is_point_in_polygon(x, y, polygon)
+    생각해 볼 것: 한 점이 이웃한 두 좌석의 경계 위에 있으면 두 좌석 모두 "있음"이 된다. 괜찮은가?
+    """
+    raise NotImplementedError("occupied_seats를 작성해 주세요")
+
+
+def count_in_zones(points: list[Point], zones: dict[str, list[list[int]]]) -> dict[str, int]:
+    """구역 카메라의 기준점 → 구역 이름별 사람 수.
+
+    zones: {"교탁": 다각형, "복도": 다각형}
+    규칙
+      - 모든 구역 이름이 결과에 있어야 한다 (사람이 없으면 0)
+      - 점 하나는 들어 있는 구역마다 센다 (구역끼리 겹치지 않게 그렸다고 가정)
+      - 어느 구역에도 없는 점은 세지 않는다 (좌석 카메라가 맡는 곳이거나 강의실 밖)
+    """
+    raise NotImplementedError("count_in_zones를 작성해 주세요")
+
+
+# ──────────────────────────────────────────────
+# 묶음 전체 (위 세 함수를 이어 붙인다)
+# ──────────────────────────────────────────────
+
+def split_by_conf(detections: list[Detection]) -> tuple[list[Detection], list[Detection]]:
+    """(확정, 애매). conf_min(0.25) 미만은 PersonDetector가 이미 버렸다."""
+    sure = [d for d in detections if d.conf >= CONF_SURE]
+    ambiguous = [d for d in detections if d.conf < CONF_SURE]
+    return sure, ambiguous
+
+
+def check_image_size(camera: str, image_size: tuple[int, int], expected: tuple[int, int]) -> None:
+    """ROI를 그린 사진 크기와 다르면 멈춘다.
+
+    비율대로 맞춰 쓰는 대신 멈추는 이유: 지금 카메라는 모두 ROI를 그린 크기 그대로 찍힌다.
+    크기가 다르다면 카메라 설정이 바뀌었다는 뜻이라, 조용히 맞추기보다 알아채는 편이 낫다.
+    """
+    if tuple(image_size) != tuple(expected):
+        raise ValueError(f"{camera}: 사진 크기 {image_size}가 ROI 기준 {expected}와 다릅니다")
+
+
+def count_people(detections_by_camera: dict[str, list[Detection]],
+                 seat_rois: dict[str, dict[str, list[list[int]]]],
+                 zones_by_camera: dict[str, Zones],
+                 *,
+                 image_sizes: dict[str, tuple[int, int]] | None = None,
+                 missing: list[str] | None = None,
+                 anchor: str = "bbox_center") -> CountResult:
+    """묶음 하나 → CountResult.
+
+    detections_by_camera: 사진이 있는 카메라만 넣는다. 빠진 카메라는 missing으로 따로 받는다
+    image_sizes: 주면 ROI를 그린 크기와 같은지 확인한다 (스냅샷 평가에서는 넣는 것을 권장)
+    anchor: anchor_point의 method ("bbox_center" / "hip") — 두 방식을 비교하기 위한 인자
+    """
+    points_by_camera: dict[str, list[Point]] = {}
+    zone_counts: dict[str, int] = {}
+    ambiguous: dict[str, list[Detection]] = {}
+
+    for camera, detections in detections_by_camera.items():
+        sure, unsure = split_by_conf(detections)
+        if unsure:
+            ambiguous[camera] = unsure
+        points = [anchor_point(d, anchor) for d in sure]
+
+        if camera in seat_rois:
+            if image_sizes and camera in image_sizes:
+                check_image_size(camera, image_sizes[camera], SEAT_IMAGE_SIZE)
+            points_by_camera[camera] = points
+        elif camera in zones_by_camera:
+            zones = zones_by_camera[camera]
+            if image_sizes and camera in image_sizes:
+                check_image_size(camera, image_sizes[camera], zones.image_size)
+            # 구역 카메라가 여러 대여도 같은 이름의 구역은 더한다 (지금은 301호 광각 1대)
+            for name, n in count_in_zones(points, zones.polygons).items():
+                zone_counts[name] = zone_counts.get(name, 0) + n
+        # 좌석도 구역도 없는 카메라의 검출은 인원에 쓰지 않는다
+
+    # 구역 카메라가 빠졌어도 구역 이름은 0으로 남긴다 (결과 표의 칸이 묶음마다 달라지지 않게)
+    for zones in zones_by_camera.values():
+        for name in zones.polygons:
+            zone_counts.setdefault(name, 0)
+
+    seats = occupied_seats(points_by_camera, seat_rois)
+    return CountResult(total=len(seats) + sum(zone_counts.values()), occupied_seats=seats,
+                       zone_counts=zone_counts, ambiguous=ambiguous, missing=list(missing or []))
