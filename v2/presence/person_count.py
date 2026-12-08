@@ -145,10 +145,11 @@ def count_in_zones(points: list[Point], zones: dict[str, list[list[int]]]) -> di
 # 묶음 전체 (위 세 함수를 이어 붙인다)
 # ──────────────────────────────────────────────
 
-def split_by_conf(detections: list[Detection]) -> tuple[list[Detection], list[Detection]]:
-    """(확정, 애매). conf_min(0.25) 미만은 PersonDetector가 이미 버렸다."""
-    sure = [d for d in detections if d.conf >= CONF_SURE]
-    ambiguous = [d for d in detections if d.conf < CONF_SURE]
+def split_by_conf(detections: list[Detection], conf_sure: float = CONF_SURE) -> tuple[list[Detection], list[Detection]]:
+    """(확정, 애매). conf_min(0.25) 미만은 PersonDetector가 이미 버렸다.
+    conf_sure를 인자로 둔 이유: 평가에서 0.4/0.5/0.6을 비교하기 위함 (운영은 기본값 CONF_SURE)."""
+    sure = [d for d in detections if d.conf >= conf_sure]
+    ambiguous = [d for d in detections if d.conf < conf_sure]
     return sure, ambiguous
 
 
@@ -168,19 +169,21 @@ def count_people(detections_by_camera: dict[str, list[Detection]],
                  *,
                  image_sizes: dict[str, tuple[int, int]] | None = None,
                  missing: list[str] | None = None,
-                 anchor: str = "bbox_center") -> CountResult:
+                 anchor: str = "bbox_center",
+                 conf_sure: float = CONF_SURE) -> CountResult:
     """묶음 하나 → CountResult.
 
     detections_by_camera: 사진이 있는 카메라만 넣는다. 빠진 카메라는 missing으로 따로 받는다
     image_sizes: 주면 ROI를 그린 크기와 같은지 확인한다 (스냅샷 평가에서는 넣는 것을 권장)
     anchor: anchor_point의 method ("bbox_center" / "hip") — 두 방식을 비교하기 위한 인자
+    conf_sure: 확정 기준 (평가에서 조합 비교용)
     """
     points_by_camera: dict[str, list[Point]] = {}
     zone_counts: dict[str, int] = {}
     ambiguous: dict[str, list[Detection]] = {}
 
     for camera, detections in detections_by_camera.items():
-        sure, unsure = split_by_conf(detections)
+        sure, unsure = split_by_conf(detections, conf_sure)
         if unsure:
             ambiguous[camera] = unsure
         points = [anchor_point(d, anchor) for d in sure]
