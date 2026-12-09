@@ -28,7 +28,8 @@ CONFIG_DIR = V2_DIR / "config"
 # 모든 카메라가 같이 쓰는 .env 키
 # (지금은 TP-Link와 Hikvision의 계정·비밀번호·포트가 같다.
 #  나중에 제조사마다 달라지면 VENDOR_PATHS처럼 제조사별 표로 나눈다.)
-COMMON_ENV_KEYS = ["CAM_ID", "CAM_PASSWORD", "CAM_PORT"]
+# CAM_PORT 는 여기 넣지 않는다: IP에 포트를 붙여 쓴 카메라는 필요 없기 때문 (load_cameras 에서 따로 확인)
+COMMON_ENV_KEYS = ["CAM_ID", "CAM_PASSWORD"]
 
 # 제조사별 RTSP 메인 스트림 경로.
 # 메인 스트림을 쓰는 이유: 좌석 ROI 좌표가 메인 스트림 화면 기준으로 찍혀 있기 때문이다.
@@ -78,7 +79,12 @@ def _check_env_keys(keys: list[str]) -> None:
 
 
 def build_rtsp_url(ip: str, vendor: str) -> str:
-    """카메라 IP와 제조사로 RTSP 주소를 만든다."""
+    """카메라 IP와 제조사로 RTSP 주소를 만든다.
+
+    ip 에 포트를 붙여 쓰면("10.30.23.22:8554") 그 카메라만 그 포트로 접속하고,
+    포트가 없으면 공통 CAM_PORT 를 쓴다.
+    → 다른 층 PC에서 중계 PC(portproxy)를 거쳐 접속할 때, 카메라마다 중계 포트가 다르기 때문이다.
+    """
     if vendor not in VENDOR_PATHS:
         raise ValueError(
             f"알 수 없는 제조사입니다: {vendor!r} "
@@ -87,9 +93,10 @@ def build_rtsp_url(ip: str, vendor: str) -> str:
     user = os.getenv("CAM_ID")
     # 비밀번호에 @ # : 같은 특수문자가 있으면 주소가 깨지므로 인코딩한다
     password = quote(os.getenv("CAM_PASSWORD"), safe="")
-    port = os.getenv("CAM_PORT")
+    host, sep, own_port = ip.strip().partition(":")
+    port = own_port if sep else os.getenv("CAM_PORT")
     path = VENDOR_PATHS[vendor]
-    return f"rtsp://{user}:{password}@{ip}:{port}{path}"
+    return f"rtsp://{user}:{password}@{host}:{port}{path}"
 
 
 def load_camera_names(room: str) -> list[str]:
@@ -117,6 +124,9 @@ def load_cameras(room: str) -> list[CameraInfo]:
 
     ip_keys = [cam["ip_env"] for cam in camera_configs]
     _check_env_keys(COMMON_ENV_KEYS + ip_keys)
+    # IP에 포트를 안 붙인 카메라가 하나라도 있을 때만 공통 CAM_PORT 가 필요하다
+    if any(":" not in os.getenv(key) for key in ip_keys):
+        _check_env_keys(["CAM_PORT"])
 
     cameras = []
     for cam in camera_configs:
