@@ -720,6 +720,10 @@
           "name": "CCTV 4",
           "ip_env": "CAM_304_IP4",
           "vendor": "hikvision",
+          "image_size": [
+            2688,
+            1520
+          ],
           "seat_ids": [],
           "seat_lines": {}
         }
