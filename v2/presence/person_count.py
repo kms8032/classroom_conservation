@@ -107,18 +107,30 @@ def seat_of(x: float, y: float, rois: dict[str, list[list[int]]]) -> str | None:
 
 def count_in_seats(points_by_camera: dict[str, list[Point]],
                    seat_rois: dict[str, dict[str, list[list[int]]]]) -> int:
-    """좌석 카메라별 기준점 → 어느 좌석 ROI든 안에 있는 점(사람)의 수. 카메라별 수를 더한다.
+    """좌석 카메라별 기준점 → 좌석 ROI 안 사람 수. 좌석마다 '그 좌석을 보는 카메라 중 가장 많이 센 수'를 더한다.
 
     occupied_seats와의 차이: 한 좌석 ROI에 점이 두 개면 occupied_seats는 좌석 1개, 이 함수는 2명.
     점 하나는 좌석 하나에만 들어가므로(seat_of) 경계 위 사람도 1명이다.
+
+    왜 카메라별 합이 아니라 좌석별 최댓값인가 (2026-12-09 변경)
+      - 304호는 CCTV 3·4가 25~35번 블록을 양 끝에서 함께 본다. 카메라별로 더하면 한 사람이 2명이 된다
+        (12-08 17:56: 29·28번 두 사람이 4명으로 셈)
+      - 최댓값이면: 한 사람은 1명, 한 좌석에 두 명은 2명, 한쪽에서 가려진 사람도 다른 쪽에서 보이면 센다
+      - 한계: 두 카메라가 같은 좌석에서 서로 다른 사람을 하나씩만 잡으면(각 1명) 1명으로 센다
     """
-    total = 0
+    per_seat: dict[str, int] = {}   # 좌석 ID → 가장 많이 센 카메라의 수
     for camera, points in points_by_camera.items():
         rois = seat_rois.get(camera)
         if not rois:
             continue
-        total += sum(1 for x, y in points if seat_of(x, y, rois) is not None)
-    return total
+        here: dict[str, int] = {}   # 이 카메라에서 좌석별로 센 수
+        for x, y in points:
+            seat = seat_of(x, y, rois)
+            if seat is not None:
+                here[seat] = here.get(seat, 0) + 1
+        for seat, n in here.items():
+            per_seat[seat] = max(per_seat.get(seat, 0), n)
+    return sum(per_seat.values())
 
 
 def occupied_seats(points_by_camera: dict[str, list[Point]],

@@ -138,9 +138,19 @@ def test_사람수_경계선_위의_점은_1명():
     assert count_in_seats({"CCTV 3": [(10, 5)]}, SEAT_ROIS) == 1
 
 
-def test_사람수_겹친_좌석을_두_카메라가_잡으면_2명():
-    # 알려진 한계: 12번에 앉은 한 사람을 CCTV 3·4가 모두 잡으면 2명이 된다 (12월 145묶음에서는 0건)
-    assert count_in_seats({"CCTV 3": [(15, 5)], "CCTV 4": [(5, 5)]}, SEAT_ROIS) == 2
+def test_사람수_겹친_좌석을_두_카메라가_잡아도_1명():
+    # 12번에 앉은 한 사람을 CCTV 3·4가 모두 잡음 → 좌석별 최댓값이라 1명 (304호 29번 학생)
+    assert count_in_seats({"CCTV 3": [(15, 5)], "CCTV 4": [(5, 5)]}, SEAT_ROIS) == 1
+
+
+def test_사람수_겹친_좌석에_두_명이면_2명():
+    # 한 카메라가 12번에서 두 명, 다른 카메라는 한 명(가려짐) → 많이 본 쪽 2명
+    assert count_in_seats({"CCTV 3": [(12, 3), (18, 7)], "CCTV 4": [(5, 5)]}, SEAT_ROIS) == 2
+
+
+def test_사람수_한쪽_카메라에서만_보이면_그쪽으로_센다():
+    # CCTV 3에서 가려지고 CCTV 4에서만 보임 → 1명
+    assert count_in_seats({"CCTV 3": [], "CCTV 4": [(5, 5)]}, SEAT_ROIS) == 1
 
 
 # ──────────────────────────────────────────────
@@ -172,13 +182,13 @@ def test_인원_좌석과_구역을_더한다():
         "CCTV 5": [person(10, 10), person(50, 80)],     # 교탁 1, 복도 1
     }
     zones = {"CCTV 5": Zones((100, 100), ZONES)}
-    result = todo(count_people, detections, SEAT_ROIS, zones, missing=["CCTV 1"])  # 7번, 12번(CCTV 3), 12번(CCTV 4)
+    result = todo(count_people, detections, SEAT_ROIS, zones, missing=["CCTV 1"])  # 7번, 12번(두 카메라가 잡아도 1명)
     assert isinstance(result, CountResult)
     assert result.occupied_seats == {"7", "12"}
     assert result.seat_count == 2
-    assert result.seated == 3          # 12번을 두 카메라가 잡아 사람 수로는 2번 셈 (알려진 한계)
+    assert result.seated == 2          # 12번을 두 카메라가 잡아도 좌석별 최댓값이라 1명
     assert result.zone_counts == {"교탁": 1, "복도": 1}
-    assert result.total == 5
+    assert result.total == 4
     assert len(result.ambiguous["CCTV 4"]) == 1
     assert result.missing == ["CCTV 1"] and not result.is_complete
 
