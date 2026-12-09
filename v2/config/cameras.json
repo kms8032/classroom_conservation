@@ -1,0 +1,18 @@
+{
+  "_설명": "스냅샷 폴더 이름 → 논리 카메라 ID(classroom_<room>.json의 name, 10월 번호). from은 포함, until은 포함 안 함. 읽는 코드: frames/camera_mapping.py",
+  "301": {
+    "_메모": "IP 재부여로 폴더 번호가 바뀜. 바뀐 뒤 매핑은 2026-12-07 확인(10월 좌석 ROI를 2026-12-04 07시 사진에 겹쳐 4x4 비교). 경계 2026-11-30은 실제 변경일이 아니라 SSD의 cam1~4 사진 시작일(임시, 2026-12-07 사용자 승인). 10월 cam1~4 사진을 추가하기 전에 실제 변경일로 바꿀 것",
+    "periods": [
+      {
+        "from": null,
+        "until": "2026-11-30",
+        "folders": {"cam1": "CCTV 1", "cam2": "CCTV 2", "cam3": "CCTV 3", "cam4": "CCTV 4", "cam5": "CCTV 5"}
+      },
+      {
+        "from": "2026-11-30",
+        "until": null,
+        "folders": {"cam4": "CCTV 1", "cam3": "CCTV 2", "cam1": "CCTV 3", "cam2": "CCTV 4", "cam5": "CCTV 5"}
+      }
+    ]
+  }
+}

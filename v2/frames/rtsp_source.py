@@ -9,6 +9,14 @@ RtspSource가 하는 일은 CameraManager의 결과를 FrameBundle 모양으로 
   (판정 루프가 카메라 FPS보다 자주 부르면). 판정 쪽은 captured_at으로 구분할 수 있다.
 - 오래된 프레임(max_age_sec 초과)은 받지 않은 것으로 본다. 카메라가 멈췄는데
   마지막 화면으로 계속 판단하는 것을 막기 위함이다 (CameraManager와 같은 규칙).
+
+운영(5060)에서 지킬 것 (구현은 stream/에 있다):
+- RTSP는 TCP로 고정한다. UDP는 패킷 손실로 화면이 깨진 채 들어와 판정을 흐린다
+  (stream/rtsp_reader.py가 import cv2 전에 OPENCV_FFMPEG_CAPTURE_OPTIONS를 넣는다).
+- 카메라별 스레드가 최신 프레임 하나만 유지한다. 판정이 느려도 밀린 프레임이 쌓이지 않게 하기 위함이다.
+- 촬영 시각은 "받은 시각"이다. 카메라 내부 시계는 장비마다 어긋날 수 있어 믿지 않는다.
+- 프레임 이름은 classroom_<room>.json의 name을 쓴다. 301호는 IP 재부여 뒤 .env의 IP 번호와
+  좌석 ROI(10월 번호)가 어긋났을 수 있다 → TODO: config/cameras.json의 현재 구간과 맞춰 확인
 """
 
 from datetime import datetime
@@ -16,7 +24,7 @@ from datetime import datetime
 from stream.camera_info import CameraInfo
 from stream.camera_manager import MAX_FRAME_AGE_SEC, CameraManager
 
-from .frame import Frame, FrameBundle
+from .frame import SOURCE_RTSP, Frame, FrameBundle
 from .source import FrameSource
 
 
@@ -65,7 +73,7 @@ class RtspSource(FrameSource):
                 room=self.room,
                 camera=camera,
                 captured_at=datetime.fromtimestamp(frame_time),
-                source="rtsp",
+                source=SOURCE_RTSP,
                 image=image,
             )
             for camera, (image, frame_time) in latest.items()
