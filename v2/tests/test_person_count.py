@@ -2,7 +2,7 @@
 presence/person_count.py 시험.
 
 todo(): 함수가 NotImplementedError면 실패 대신 "건너뜀(skipped)"으로 보이게 한다.
-세 핵심 함수(anchor_point, occupied_seats, count_in_zones)를 뼈대만 두고 작성하던 때 쓴 장치이고,
+핵심 함수(anchor_point, occupied_seats, count_in_zones)를 뼈대만 두고 작성하던 때 쓴 장치이고,
 지금은 모두 작성되어 있어 건너뛰는 테스트가 없어야 한다.
     cd v2 && uv run python -m pytest tests/test_person_count.py -v
 """
@@ -11,7 +11,8 @@ import pytest
 
 from detect.person_detector import LEFT_HIP, RIGHT_HIP, Detection
 from presence.person_count import (
-    CountResult, anchor_point, check_image_size, count_in_zones, count_people, occupied_seats, split_by_conf,
+    CountResult, anchor_point, check_image_size, count_in_seats, count_in_zones, count_people, occupied_seats,
+    split_by_conf,
 )
 from presence.zone_loader import Zones
 
@@ -119,6 +120,30 @@ def test_좌석_ROI가_없는_카메라는_무시():
 
 
 # ──────────────────────────────────────────────
+# count_in_seats (2026-12-09: 인원은 좌석 수가 아니라 좌석 ROI 안 사람 수)
+# ──────────────────────────────────────────────
+
+def test_사람수_한_좌석에_두_명이면_2명():
+    # 11-30 16:30: 24번 ROI에 남녀 두 명 → 좌석은 1개, 사람은 2명
+    points = {"CCTV 3": [(3, 3), (7, 7)]}
+    assert occupied_seats(points, SEAT_ROIS) == {"7"}
+    assert count_in_seats(points, SEAT_ROIS) == 2
+
+
+def test_사람수_좌석_밖과_ROI_없는_카메라는_세지_않음():
+    assert count_in_seats({"CCTV 3": [(5, 5), (50, 50)], "CCTV 5": [(5, 5)]}, SEAT_ROIS) == 1
+
+
+def test_사람수_경계선_위의_점은_1명():
+    assert count_in_seats({"CCTV 3": [(10, 5)]}, SEAT_ROIS) == 1
+
+
+def test_사람수_겹친_좌석을_두_카메라가_잡으면_2명():
+    # 알려진 한계: 12번에 앉은 한 사람을 CCTV 3·4가 모두 잡으면 2명이 된다 (12월 145묶음에서는 0건)
+    assert count_in_seats({"CCTV 3": [(15, 5)], "CCTV 4": [(5, 5)]}, SEAT_ROIS) == 2
+
+
+# ──────────────────────────────────────────────
 # count_in_zones (직접 작성)
 # ──────────────────────────────────────────────
 
@@ -147,11 +172,13 @@ def test_인원_좌석과_구역을_더한다():
         "CCTV 5": [person(10, 10), person(50, 80)],     # 교탁 1, 복도 1
     }
     zones = {"CCTV 5": Zones((100, 100), ZONES)}
-    result = todo(count_people, detections, SEAT_ROIS, zones, missing=["CCTV 1"])
+    result = todo(count_people, detections, SEAT_ROIS, zones, missing=["CCTV 1"])  # 7번, 12번(CCTV 3), 12번(CCTV 4)
     assert isinstance(result, CountResult)
     assert result.occupied_seats == {"7", "12"}
+    assert result.seat_count == 2
+    assert result.seated == 3          # 12번을 두 카메라가 잡아 사람 수로는 2번 셈 (알려진 한계)
     assert result.zone_counts == {"교탁": 1, "복도": 1}
-    assert result.total == 4
+    assert result.total == 5
     assert len(result.ambiguous["CCTV 4"]) == 1
     assert result.missing == ["CCTV 1"] and not result.is_complete
 

@@ -1,20 +1,24 @@
 """
 같은 시각 묶음 하나에서 강의실 재실 인원을 센다 (기능 4, 기능정의서 "재실 인원").
 
-    인원 = (사람이 감지된 좌석 수, CCTV 1~4) + (교탁·복도 구역 안 사람 수, 광각 CCTV 5)
+    인원 = (좌석 ROI 안 사람 수, CCTV 1~4) + (교탁·복도 구역 안 사람 수, 광각 CCTV 5)
 
 흐름:
     카메라별 Detection 목록
       → split_by_conf      : 확정(≥0.5) / 애매(0.25~0.5). 애매는 세지 않고 따로 남긴다 (나중에 VLM 확인 대상)
       → anchor_point       : 확정 검출마다 기준점 하나 (bbox 중심 또는 엉덩이 중간점)      ← 직접 작성
-      → occupied_seats     : 좌석 카메라의 기준점 → 사람이 있는 좌석 ID 집합 (카메라 합집합) ← 직접 작성
+      → count_in_seats     : 좌석 카메라의 기준점 → 어느 좌석 ROI든 안에 있는 사람 수 (인원에 씀)
+      → occupied_seats     : 좌석 카메라의 기준점 → 사람이 있는 좌석 ID 집합 (기능 5·기록용, 인원에는 안 씀)
       → count_in_zones     : 구역 카메라의 기준점 → 구역별 사람 수                         ← 직접 작성
       → CountResult
 
-왜 좌석은 "사람 수"가 아니라 "좌석 수"로 세나?
-- 12번 좌석은 CCTV 3·4 두 카메라에 보인다. 카메라별 사람 수를 더하면 같은 사람을 두 번 센다.
-  좌석 ID 집합의 합집합을 쓰면 두 카메라가 같은 좌석을 봐도 한 번만 센다.
-- 대가: 한 좌석 ROI에 두 사람이 있으면 1명으로 센다. 오차 분류에서 이 경우를 따로 센다.
+왜 인원은 "좌석 수"가 아니라 "사람 수"로 세나? (2026-12-09 변경, 사용자 결정)
+- 처음엔 좌석 ID 집합 크기로 셌다. 12번처럼 두 카메라에 보이는 좌석을 두 번 세지 않기 위해서였다.
+- 그런데 한 좌석 ROI에 두 사람이 들어가면 1명이 된다 (11-30 16:30: 24번에 남녀 두 명 → 1명).
+- 12월 145묶음 측정: 사람 수가 좌석 수보다 2묶음 더 맞았고, 12번을 두 카메라가 동시에 잡은 묶음은 0개였다.
+- 그래서 인원 = 좌석 ROI 안 사람 수 (카메라별로 더함). 좌석 ID 집합은 "몇 번 자리가 찼나"용으로 따로 둔다.
+- 남은 위험: 12번에 앉은 사람을 CCTV 3·4가 동시에 잡으면 2명이 된다. 데이터가 생기면 다시 잰다.
+- 앉음/서 있음은 구분하지 않는다 (CLAUDE.md 제외 항목). 서 있어도 기준점이 좌석 ROI 안이면 센다.
 
 이 파일은 판정만 한다. 사진을 읽거나 YOLO를 돌리지 않는다 (Detection만 받는다) → pytest에서 숫자로 시험할 수 있다.
 """
@@ -37,14 +41,16 @@ Point = tuple[float, float]
 class CountResult:
     """묶음 하나의 인원 판정 결과."""
 
-    total: int                                  # 재실 인원 = seated + 구역 인원 합
-    occupied_seats: set[str]                    # 사람이 감지된 좌석 ID
+    total: int                                  # 재실 인원 = seated(좌석 ROI 안 사람 수) + 구역 인원 합
+    occupied_seats: set[str]                    # 사람이 감지된 좌석 ID (한 좌석에 두 명이어도 하나)
+    seated: int                                 # 좌석 ROI 안 사람 수 (한 좌석에 두 명이면 2)
     zone_counts: dict[str, int]                 # 구역 이름 → 사람 수 (0명 구역도 넣는다)
     ambiguous: dict[str, list[Detection]] = field(default_factory=dict)   # 카메라 → 세지 않은 애매 검출
     missing: list[str] = field(default_factory=list)                      # 사진이 빠진 카메라
 
     @property
-    def seated(self) -> int:
+    def seat_count(self) -> int:
+        """사람이 있는 좌석 수. seated(사람 수)와 다르면 한 좌석에 여러 명이 잡힌 것."""
         return len(self.occupied_seats)
 
     @property
@@ -91,6 +97,30 @@ def anchor_point(det: Detection, method: str = "bbox_center") -> Point:
     return x, y
 
 
+def seat_of(x: float, y: float, rois: dict[str, list[list[int]]]) -> str | None:
+    """점 하나 → 처음 맞은 좌석 ID (없으면 None). 경계 위 점을 한 좌석에만 넣는 규칙을 한 곳에 둔다."""
+    for seat_id, polygon in rois.items():
+        if is_point_in_polygon(x, y, polygon):
+            return seat_id
+    return None
+
+
+def count_in_seats(points_by_camera: dict[str, list[Point]],
+                   seat_rois: dict[str, dict[str, list[list[int]]]]) -> int:
+    """좌석 카메라별 기준점 → 어느 좌석 ROI든 안에 있는 점(사람)의 수. 카메라별 수를 더한다.
+
+    occupied_seats와의 차이: 한 좌석 ROI에 점이 두 개면 occupied_seats는 좌석 1개, 이 함수는 2명.
+    점 하나는 좌석 하나에만 들어가므로(seat_of) 경계 위 사람도 1명이다.
+    """
+    total = 0
+    for camera, points in points_by_camera.items():
+        rois = seat_rois.get(camera)
+        if not rois:
+            continue
+        total += sum(1 for x, y in points if seat_of(x, y, rois) is not None)
+    return total
+
+
 def occupied_seats(points_by_camera: dict[str, list[Point]],
                    seat_rois: dict[str, dict[str, list[list[int]]]]) -> set[str]:
     """좌석 카메라별 기준점 → 사람이 있는 좌석 ID 집합.
@@ -115,10 +145,9 @@ def occupied_seats(points_by_camera: dict[str, list[Point]],
         if not rois:
             continue   # 좌석 ROI가 없는 카메라(광각 등)의 점은 좌석 판정에 쓰지 않는다
         for x, y in points:
-            for seat_id, polygon in rois.items():
-                if is_point_in_polygon(x, y, polygon):
-                    seats.add(seat_id)
-                    break   # 점 하나 = 사람 하나 = 좌석 하나 (위 docstring)
+            seat_id = seat_of(x, y, rois)   # 점 하나 = 사람 하나 = 좌석 하나 (위 docstring)
+            if seat_id is not None:
+                seats.add(seat_id)
     return seats
 
 
@@ -207,5 +236,6 @@ def count_people(detections_by_camera: dict[str, list[Detection]],
             zone_counts.setdefault(name, 0)
 
     seats = occupied_seats(points_by_camera, seat_rois)
-    return CountResult(total=len(seats) + sum(zone_counts.values()), occupied_seats=seats,
+    seated = count_in_seats(points_by_camera, seat_rois)
+    return CountResult(total=seated + sum(zone_counts.values()), occupied_seats=seats, seated=seated,
                        zone_counts=zone_counts, ambiguous=ambiguous, missing=list(missing or []))

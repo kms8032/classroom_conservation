@@ -103,7 +103,7 @@ def main() -> None:
         sheet = np.vstack([np.hstack(tiles[:2]), np.hstack(tiles[2:]), wide])
         text(sheet, f"{k:%m-%d %H:%M}  truth total {t['total']} = seat {seat_truth} / desk {t['교탁']} / aisle {t['복도']}   "
                     f"pred total {p.total} = seat {p.seated} / desk {p.zone_counts.get('교탁', 0)} / aisle {p.zone_counts.get('복도', 0)}   "
-                    f"seats {' '.join(sorted(p.occupied_seats, key=int))}", 20, TILE_H * 2 - 20, 1.0, (0, 255, 255))
+                    f"seats({p.seat_count}) {' '.join(sorted(p.occupied_seats, key=int))}", 20, TILE_H * 2 - 20, 1.0, (0, 255, 255))
         name = f"{k:%Y-%m-%d_%H-%M}_seat{seat_truth}_pred{p.seated}.jpg"
         cv2.imwrite(str(out_dir / name), sheet, [cv2.IMWRITE_JPEG_QUALITY, 85])
     source.close()
