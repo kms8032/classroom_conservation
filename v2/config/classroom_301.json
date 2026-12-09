@@ -658,15 +658,17 @@
         "cameras": [
           {
             "name": "CCTV 4",
-            "metric": "bright_pct",
-            "threshold": 13.4,
-            "basis": "experiments/evaluate_light.py, 2026-10-13~19 정시 130장, 하루 빼고 검증 99.2% (적외선=꺼짐 규칙 포함 130/130)"
+            "metric": "dark_pct",
+            "on_when": "below",
+            "threshold": 34.93,
+            "basis": "2026-12-09 확정. 10월(10-13~19 정시 130장)+12월(11-30~12-04 10분 간격 621장) 컬러 사진 전체로 정한 값. 하루 빼고 검증(12일) 99.2% (745/751), 컬러만 98.6% (430/436). scripts/light_transfer_eval.py --leave-one-day-out"
           },
           {
             "name": "CCTV 1",
-            "metric": "brightness",
-            "threshold": 109.8,
-            "basis": "예비. 같은 실험에서 CCTV 4 다음으로 높은 다른 카메라, 하루 빼고 검증 94.6% (목표 99% 미달)"
+            "metric": "dark_pct",
+            "on_when": "below",
+            "threshold": 31.68,
+            "basis": "예비. 2026-12-09 확정. 같은 751장·같은 방법. 하루 빼고 검증 99.9% (750/751), 컬러만 99.8% (486/487). 날짜별 기준값 31.64~35.42로 CCTV 4보다 넓게 움직임"
           }
         ]
       }

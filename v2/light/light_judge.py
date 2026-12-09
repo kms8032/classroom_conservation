@@ -5,7 +5,8 @@
   1. 판정용 카메라가 묶음에 없으면 예비 카메라로 넘어간다
   2. 그 카메라가 적외선(흑백) 모드면 → 꺼짐 확정
      (적외선은 카메라가 "어둡다"고 판단해야 켜지므로, 조명이 켜진 강의실에서는 켜지지 않는다)
-  3. 아니면 → 픽셀 지표가 기준값 이상이면 켜짐, 미만이면 꺼짐
+  3. 아니면 → 픽셀 지표가 기준값을 켜짐 쪽으로 넘으면(같아도) 켜짐, 아니면 꺼짐
+     켜짐 쪽은 설정의 on_when이 정한다 (brightness는 클수록, dark_pct는 작을수록 켜짐)
   4. 쓸 수 있는 카메라가 하나도 없으면 → 알 수 없음
 
 여기서는 "한 번의 판정"만 한다. 같은 결과가 연속으로 나와야 상태를 바꾸는 일은 LightTracker가 한다.
@@ -18,7 +19,7 @@ from datetime import datetime
 
 from frames import FrameBundle
 
-from .light_config import LightConfig
+from .light_config import LightCameraRule, LightConfig
 from .light_status import LightStatus
 from .measure import LightMetrics, measure
 
@@ -36,15 +37,26 @@ class LightReading:
     metric: str | None = None
     value: float | None = None      # 그 카메라의 지표 값
     threshold: float | None = None
+    on_when: str | None = None      # 켜짐 방향 ("above" / "below")
     source: str | None = None       # 판정에 쓴 사진 출처 (스냅샷 경로 또는 "rtsp")
 
     @property
     def margin(self) -> float | None:
-        """기준값과의 차이. 0에 가까울수록 애매한 판정 (오판 모니터링의 "기준값 근처" 수집에 쓴다).
+        """기준값과의 차이. 방향과 상관없이 "양수 = 켜짐 쪽, 음수 = 꺼짐 쪽"으로 맞춘다.
+        0에 가까울수록 애매한 판정 (오판 모니터링의 "기준값 근처" 수집에 쓴다).
+        부호를 통일하는 이유: 기록을 읽을 때 지표마다 해석을 바꾸지 않아도 되게.
         적외선으로 확정한 판정은 지표를 보지 않았으므로 None."""
         if self.value is None or self.threshold is None or self.infrared:
             return None
-        return round(self.value - self.threshold, 2)
+        diff = self.value - self.threshold
+        return round(-diff if self.on_when == "below" else diff, 2)
+
+
+def is_on_side(value: float, rule: LightCameraRule) -> bool:
+    """지표 값이 켜짐 쪽인가. 경계값(같음)은 켜짐 — 채점 스크립트의 (값-기준값)*방향 >= 0 과 같은 규칙."""
+    if rule.on_when == "below":
+        return value <= rule.threshold
+    return value >= rule.threshold
 
 
 def judge_light(bundle: FrameBundle, config: LightConfig) -> LightReading:
@@ -59,7 +71,7 @@ def judge_light(bundle: FrameBundle, config: LightConfig) -> LightReading:
         if metrics.is_infrared:
             status = LightStatus.OFF
         else:
-            status = LightStatus.ON if value >= rule.threshold else LightStatus.OFF
+            status = LightStatus.ON if is_on_side(value, rule) else LightStatus.OFF
 
         return LightReading(
             room=bundle.room,
@@ -71,6 +83,7 @@ def judge_light(bundle: FrameBundle, config: LightConfig) -> LightReading:
             metric=rule.metric,
             value=value,
             threshold=rule.threshold,
+            on_when=rule.on_when,
             # 스냅샷이면 파일 경로, RTSP면 "rtsp" (어느 사진으로 판정했는지 되짚기 위함)
             source=str(frame.path) if frame.path is not None else frame.source,
         )
