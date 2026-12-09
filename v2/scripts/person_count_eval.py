@@ -29,6 +29,7 @@ conf·기준점 조합은 캐시로 다시 센다 (conf·기준점은 검출 뒤
 
 실행 (v2 폴더에서):
     uv run python -m scripts.person_count_eval data/labels/count_301_2026-11-30_2026-12-04
+    uv run python -m scripts.person_count_eval data/labels/count_304_2026-10-13_2026-10-19 --room 304 --every-minutes 40 --validate
 """
 
 import argparse
@@ -61,8 +62,11 @@ WIDE_METHODS = {"원본-1280": (1, 1280), "3분할-1280": (3, 1280), "확대-256
 CONFS = [0.25, 0.3, 0.4, 0.5, 0.6]   # 0.25·0.3은 12-09 정답 수정 후 추가 (놓침이 대부분이라)
 ANCHORS = ["bbox_center", "hip"]
 BASELINE = (1280, "원본-1280", 0.5, "bbox_center")   # 10월 실험·CLAUDE.md 기본값
+# 2026-12-09 301호 145묶음(정답 수정 후)에서 고른 조합. 다른 강의실·날짜에서는 이 값을 바꾸지 않고 그대로 잰다.
+# 시험 데이터를 보고 conf를 다시 고르면 그 숫자는 "검증"이 아니라 또 한 번의 튜닝이 되기 때문이다.
+CHOSEN = (1280, "3분할-1280", 0.25, "bbox_center")
 
-# 정답지와 같은 묶음 설정 (scripts/make_count_sheet.py 기본값)
+# 정답지와 같은 묶음 설정 (scripts/make_count_sheet.py 기본값). 정답지를 다른 간격으로 만들었으면 --every-minutes로 맞춘다
 EVERY_MINUTES = 30
 TIME_RANGE = (time(7), time(23))
 
@@ -109,12 +113,12 @@ def room_cameras(room: str) -> tuple[list[str], str | None]:
     return seat, wide
 
 
-def run_detection(root: Path, room: str, truth: dict) -> dict:
+def run_detection(root: Path, room: str, truth: dict, every_minutes: int = EVERY_MINUTES) -> dict:
     """{시각: {"missing": [...], "sizes": {...}, "seat": {imgsz: {카메라: [Detection]}}, "wide": {방식: [Detection]}}}"""
     start, end = min(truth), max(truth).replace(hour=23, minute=59)
     seat_cameras, wide_camera = room_cameras(room)
     source = SnapshotSource(root, room, seat_cameras + ([wide_camera] if wide_camera else []), start=start.replace(hour=0, minute=0),
-                            end=end, time_range=TIME_RANGE, every_minutes=EVERY_MINUTES)
+                            end=end, time_range=TIME_RANGE, every_minutes=every_minutes)
     detectors = {size: PersonDetector(MODEL, imgsz=size) for size in sorted(set(SEAT_IMGSZ) | {s for _, s in WIDE_METHODS.values()})}
     cache = {}
     for bundle in source:
@@ -158,6 +162,11 @@ def main() -> None:
     parser.add_argument("--count-means", choices=["total", "seat"], default=COUNT_MEANS,
                         help="정답지 '인원' 칸이 총합인지 좌석만인지")
     parser.add_argument("--no-cache", action="store_true", help="검출 캐시를 무시하고 YOLO를 다시 돌린다")
+    parser.add_argument("--every-minutes", type=int, default=EVERY_MINUTES,
+                        help="정답지를 만들 때 쓴 간격 (make_count_sheet의 --every-minutes와 같게)")
+    parser.add_argument("--validate", action="store_true",
+                        help="검증 모드: 301호에서 고른 조합(CHOSEN)을 주 결과로 내고 묶음별 CSV도 그 조합으로 쓴다. "
+                             "조합 비교표는 참고로만 남긴다")
     args = parser.parse_args()
 
     truth = read_truth(args.labels, args.count_means)
@@ -168,7 +177,7 @@ def main() -> None:
     if cache_path.exists() and not args.no_cache:
         cache = pickle.loads(cache_path.read_bytes())
     else:
-        cache = run_detection(resolve_data_root(args.root), args.room, truth)
+        cache = run_detection(resolve_data_root(args.root), args.room, truth, args.every_minutes)
         cache_path.write_bytes(pickle.dumps(cache))
 
     seat_rois, zones = load_seat_rois(args.room), load_zones(args.room)
@@ -182,6 +191,10 @@ def main() -> None:
     summary = []
     _, wide_camera = room_cameras(args.room)
     wide_options = list(WIDE_METHODS) if wide_camera else ["없음"]   # 광각이 없는 강의실은 광각 방식 비교를 건너뛴다
+    detail_combo = CHOSEN if args.validate else BASELINE   # 묶음별 CSV를 어느 조합으로 쓸지
+    missing_keys = [k for k in keys if k not in complete]
+    if len(keys) < len(truth):
+        print(f"주의: 정답 {len(truth) - len(keys)}묶음의 사진을 못 찾음 (--every-minutes {args.every_minutes}가 정답지 간격과 같은지 확인)")
     for seat_imgsz, wide_method, conf, anchor in itertools.product(SEAT_IMGSZ, wide_options, CONFS, ANCHORS):
         preds = {k: predict(cache[k], seat_rois, zones, seat_imgsz, wide_method, conf, anchor, sizes) for k in complete}
         diff = {k: preds[k].total - truth[k]["total"] for k in complete}
@@ -196,7 +209,7 @@ def main() -> None:
             row[f"{zone} 정확"] = rate(sum(preds[k].zone_counts.get(zone, 0) == truth[k][zone] for k in complete), len(complete))
         summary.append(row)
 
-        if (seat_imgsz, conf, anchor) == (BASELINE[0], BASELINE[2], BASELINE[3]) and wide_method in (BASELINE[1], "없음"):
+        if (seat_imgsz, conf, anchor) == (detail_combo[0], detail_combo[2], detail_combo[3]) and wide_method in (detail_combo[1], "없음"):
             with open(OUT_DIR / f"count_detail_{tag}.csv", "w", newline="", encoding="utf-8-sig") as f:
                 w = csv.writer(f)
                 w.writerow(["시각", "정답", "예측", "차이", "정답 교탁", "예측 교탁", "정답 복도", "예측 복도",
@@ -215,9 +228,25 @@ def main() -> None:
         w.writeheader()
         w.writerows(summary)
 
+    def find(combo):   # 광각이 없는 강의실은 광각 방식을 "없음"으로 찾는다
+        return next(r for r in summary if (r["좌석 imgsz"], r["conf"], r["기준점"]) == (combo[0], combo[2], combo[3])
+                    and r["광각"] in (combo[1], "없음"))
+
+    if args.validate:
+        chosen = find(CHOSEN)
+        print(f"\n[검증] 301호에서 고른 조합 그대로 {CHOSEN} — 목표: 정확 85% · ±1 95%")
+        for name in ("전체", "1명 이상"):
+            print(f"  {name}: 정확 {chosen[f'{name} 정확']} · ±1 {chosen[f'{name} ±1']}")
+        zero = [k for k in complete if truth[k]["total"] == 0]
+        zero_hits = sum(predict(cache[k], seat_rois, zones, *CHOSEN, sizes).total == 0 for k in zero)
+        print(f"  0명: 정확 {rate(zero_hits, len(zero))}")
+        print(f"  많게 셈 {chosen['많게 셈']} / 적게 셈 {chosen['적게 셈']} · 빠진 묶음 {len(missing_keys)}개는 분모에서 뺌")
+        print("  (아래 조합 비교는 참고용이다. 여기서 더 좋은 조합을 골라 쓰면 검증이 아니다)")
+
     def score_of(row):   # 1명 이상 정확 → 전체 정확 순으로 정렬
-        return tuple(float(row[k].split("%")[0]) for k in ("1명 이상 정확", "전체 정확"))
-    print(f"\n조합 {len(summary)}개 중 상위 8개 (1명 이상 정확 순), 목표: 정확 85% · ±1 95%")
+        return tuple(float(row[k].split("%")[0]) if row[k] != "-" else -1.0   # 분모 0이면 "-"
+                     for k in ("1명 이상 정확", "전체 정확"))
+    print(f"\n{'[참고] ' if args.validate else ''}조합 {len(summary)}개 중 상위 8개 (1명 이상 정확 순), 목표: 정확 85% · ±1 95%")
     for row in sorted(summary, key=score_of, reverse=True)[:8]:
         print("  " + " | ".join(f"{k} {v}" for k, v in row.items()))
     base = next((r for r in summary if (r["좌석 imgsz"], r["광각"], r["conf"], r["기준점"]) == BASELINE),
