@@ -29,6 +29,12 @@
 --test-from 이전 날짜는 채점하지 않고, --fit-with-dec를 주면 그 날짜들의 컬러 사진을 10월과 합쳐 기준값을 정한다.
 시험 날짜(12-03~)는 이미 한 번 결과를 본 날짜라 완전히 공정한 숫자는 아니다 → 결과는 "임시"로만 보고한다.
 
+--leave-one-day-out (최종 지표 결정, 2026-12-09): 12-05 이후 수집이 영구히 끊겨 새 날짜로 시험할 수 없다.
+그래서 10월과 12월 날짜 전부(12일)를 모아, 하루를 빼고 나머지 날의 컬러 사진으로 기준값을 정한 뒤 뺀 날을
+채점하는 것을 모든 날짜에 반복한다. 마지막에 전체 컬러 사진으로 정한 "운영용 기준값"도 낸다.
+    uv run python -m scripts.light_transfer_eval <검토.csv> --leave-one-day-out --suspect "2026-11-30 21:10" "2026-11-30 21:20" "2026-11-30 21:30"
+    (--suspect에 부스·벽 조명만 켜진 3장을 주면 "뺀 경우"도 함께 낸다)
+
 --camera: 검토 CSV는 판정용 카메라(CCTV 4)로 만든 것이지만, 조명은 강의실 전체 상태라 같은 시각의
 정답을 다른 카메라에도 쓸 수 있다. 다른 카메라를 고르면 그 카메라의 같은 시각 사진(±SAME_SHOT_SEC)을
 찾아 지표와 적외선 여부를 직접 잰다 (적외선 전환은 카메라마다 따로 일어나기 때문).
@@ -206,6 +212,71 @@ def score(samples: list[dict], preds: list) -> str:
     return f"{hit / len(pairs) * 100:5.1f}% ({hit}/{len(pairs)})"
 
 
+# ---------- 10월+12월 하루 빼고 검증 ----------
+
+def october_as_samples(october: list[dict]) -> list[dict]:
+    """10월 표본을 12월 표본과 같은 모양({at, label, gray, metrics, suspect})으로 맞춘다.
+    날짜별로 빼고 넣으려면 시각(at)이 필요하다."""
+    return [{"at": datetime.strptime(f"{d} {t}", "%Y-%m-%d %H:%M"), "label": s["label"], "gray": s["gray"],
+             "metrics": s["metrics"], "suspect": False}
+            for s in october for d, t in [s["key"]]]
+
+
+def leave_one_day_out(samples: list[dict], metric: str) -> tuple[list[str], list[tuple[float, int]]]:
+    """하루씩 빼고 기준값을 정해 뺀 날을 채점한다. → (표본 순서대로의 예측, 날짜별 (기준값, 방향))
+    기준값은 컬러 사진으로만 정한다: 적외선 사진은 규칙(적외선=꺼짐)으로 판정되어 지표가 쓰이지 않고,
+    12월 CCTV 4 적외선 사진은 지표를 재지 않아서 값도 없다."""
+    days = sorted({s["at"].date() for s in samples})
+    preds: list[str | None] = [None] * len(samples)
+    fitted = []
+    for day in days:
+        train = [(s["metrics"][metric], s["label"]) for s in samples
+                 if s["at"].date() != day and not s["gray"]]
+        t, d = fit_threshold(train)
+        fitted.append((t, d))
+        for i, s in enumerate(samples):
+            if s["at"].date() == day:
+                preds[i] = predict(s, metric, t, d)
+    return preds, fitted
+
+
+def report_loo(samples: list[dict], camera: str, has_suspect: bool) -> None:
+    days = sorted({s["at"].date() for s in samples})
+    n_oct = sum(s["at"].month == 10 for s in samples)
+    print(f"\n== 10월+12월 하루 빼고 검증 ({camera}, {len(days)}일, {len(samples)}장 = 10월 {n_oct} + 12월 {len(samples) - n_oct}) ==")
+    print("기준값은 매번 '뺀 날을 제외한 날의 컬러 사진'으로 정한다. 정확도는 사진 한 장씩(연속 판정 없음).")
+
+    def part(name, keep, preds):
+        idx = [i for i, s in enumerate(samples) if keep(s)]
+        return f"    {name:<16} {score([samples[i] for i in idx], [preds[i] for i in idx])}"
+
+    groups = [
+        ("전체", lambda s: True),
+        ("컬러만", lambda s: not s["gray"]),
+        ("꺼짐인데 컬러", lambda s: not s["gray"] and s["label"] == "꺼짐"),
+        ("  그중 17시 이후", lambda s: not s["gray"] and s["label"] == "꺼짐" and s["at"].hour >= 17),
+        ("10월", lambda s: s["at"].month == 10),
+        ("12월", lambda s: s["at"].month != 10),
+    ]
+    for metric in METRICS:
+        preds, fitted = leave_one_day_out(samples, metric)
+        thresholds = [t for t, _ in fitted]
+        signs = {">=" if d > 0 else "<=" for _, d in fitted}
+        # 운영용: 날짜를 빼지 않고 전체 컬러 사진으로 정한 값 (이 값의 정확도는 위 하루 빼고 숫자로 추정한다)
+        final_t, final_d = fit_threshold([(s["metrics"][metric], s["label"]) for s in samples if not s["gray"]])
+        print(f"\n[{metric}] 날짜별 기준값 {min(thresholds):.2f}~{max(thresholds):.2f}, 방향 {'/'.join(sorted(signs))}"
+              f" · 운영용(전체 컬러) {'>=' if final_d > 0 else '<='} {final_t:.2f}")
+        for name, keep in groups:
+            print(part(name, keep, preds))
+        if has_suspect:
+            print("  의심 정답(--suspect) 뺌")
+            for name, keep in groups:
+                print(part(name, lambda s, k=keep: k(s) and not s["suspect"], preds))
+        wrong = [s for s, p in zip(samples, preds) if p != s["label"]]
+        print("  틀린 것: " + ", ".join(f"{s['at']:%m-%d %H:%M}({s['label']}→{'꺼짐' if s['label'] == '켜짐' else '켜짐'})"
+                                       for s in wrong[:12]) + (" ..." if len(wrong) > 12 else ""))
+
+
 # ---------- 주야간 전환 지연 ----------
 
 def transition_delays(samples: list[dict]) -> None:
@@ -249,7 +320,11 @@ def main() -> None:
     parser.add_argument("--test-from", type=date.fromisoformat, help="이 날짜부터만 채점 (YYYY-MM-DD)")
     parser.add_argument("--fit-with-dec", action="store_true",
                         help="--test-from 이전 12월 컬러 사진을 10월과 합쳐 기준값을 정한다")
+    parser.add_argument("--leave-one-day-out", action="store_true",
+                        help="10월+12월 날짜 전부로 하루 빼고 검증 (최종 지표 결정용)")
     args = parser.parse_args()
+    if args.leave_one_day_out and args.test_from:
+        parser.error("--leave-one-day-out은 날짜를 모두 쓰므로 --test-from과 함께 쓸 수 없습니다")
     if args.fit_with_dec and not args.test_from:
         parser.error("--fit-with-dec는 --test-from과 함께 써야 합니다 (기준값을 정한 날짜로 채점하지 않기 위해)")
 
@@ -260,6 +335,9 @@ def main() -> None:
     december = read_december(Path(args.csv), set(args.suspect), args.camera, mapping)
     if any(not s["gray"] and s["metrics"] is None for s in december):
         raise SystemExit("12월 사진을 못 읽은 것이 있습니다 (외장 SSD 연결 확인)")
+    if args.leave_one_day_out:
+        report_loo(october_as_samples(october) + december, args.camera, bool(args.suspect))
+        return
     fit_pool, basis = october, f"10월 {args.camera} {len(october)}장"
     if args.test_from:
         before = [s for s in december if s["at"].date() < args.test_from]
@@ -281,7 +359,7 @@ def main() -> None:
     print(f"\n== 지표별 (기준값: {basis}) ==")
     for metric, (t, d) in rules.items():
         preds = [predict(s, metric, t, d) for s in december]
-        sign = ">=" if d > 0 else "<"
+        sign = ">=" if d > 0 else "<="  # predict의 (값-기준값)*방향 >= 0 과 같은 뜻
         print(f"\n[{metric} {sign} {t:.2f} 이면 켜짐]")
         print(f"  전체 (raw)        {score(december, preds)}")
         print(f"  전체 (연속 {CONFIRM_COUNT}회 후) {score(december, tracked(december, preds))}")
