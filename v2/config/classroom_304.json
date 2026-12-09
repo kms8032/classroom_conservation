@@ -3,13 +3,12 @@
     {
       "id": 304,
       "name": "창조관 304호",
-      "_메모": "2026-12-09 뼈대. 좌석 ROI는 scripts/roi_draw_pack.py --seats로 그려 넣는다. 304호는 이 PC에서 수집하지 않아 ip_env를 비워 둠(RTSP가 필요해지면 채움). 광각이 없어 교탁·복도 구역 없음",
       "cameras": [
         {
           "camera_id": null,
           "name": "CCTV 1",
-          "ip_env": null,
-          "vendor": "tplink",
+          "ip_env": "CAM_304_IP1",
+          "vendor": "hikvision",
           "image_size": [
             2688,
             1520
@@ -250,8 +249,8 @@
         {
           "camera_id": null,
           "name": "CCTV 2",
-          "ip_env": null,
-          "vendor": "tplink",
+          "ip_env": "CAM_304_IP2",
+          "vendor": "hikvision",
           "image_size": [
             2688,
             1520
@@ -496,8 +495,8 @@
         {
           "camera_id": null,
           "name": "CCTV 3",
-          "ip_env": null,
-          "vendor": "tplink",
+          "ip_env": "CAM_304_IP3",
+          "vendor": "hikvision",
           "image_size": [
             2688,
             1520
@@ -715,6 +714,14 @@
               ]
             ]
           }
+        },
+        {
+          "camera_id": null,
+          "name": "CCTV 4",
+          "ip_env": "CAM_304_IP4",
+          "vendor": "hikvision",
+          "seat_ids": [],
+          "seat_lines": {}
         }
       ]
     }
