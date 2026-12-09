@@ -83,7 +83,11 @@ def read_truth(folder: Path, count_means: str = COUNT_MEANS) -> dict[datetime, d
     count_means: "인원" 칸이 총합("total")인지 좌석만("seat")인지. 둘을 섞으면 교탁·복도 사람만큼 정답이 틀어진다."""
     if count_means not in ("total", "seat"):
         raise ValueError(f"count_means는 total/seat 중 하나: {count_means}")
-    path = next(p for p in folder.iterdir() if p.suffix == ".xlsx" and not p.name.startswith("~$"))
+    # 맥에서 올린 파일은 이름이 NFD라 원본과 다른 파일로 같이 생길 수 있다 → 엑셀이 둘 이상이면 어느 쪽인지 모르므로 멈춘다
+    books = [p for p in folder.iterdir() if p.suffix == ".xlsx" and not p.name.startswith("~$")]
+    if len(books) != 1:
+        raise SystemExit(f"정답지 폴더에 엑셀이 {len(books)}개: {[p.name for p in books]} → 하나만 남기세요")
+    path = books[0]
     wb = load_workbook(path, data_only=True)
     ws = next((wb[n] for n in wb.sheetnames if nfc(n) == "정답"), wb.worksheets[0])   # 맥에서 다시 저장하면 "시트1"
     head = [nfc(c.value) for c in ws[1]]

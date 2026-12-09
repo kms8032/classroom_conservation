@@ -11,6 +11,8 @@ person_count_eval.py의 검출 캐시와 정답으로, 한 조합(기본: 1280 /
 
 실행 (v2 폴더에서, person_count_eval.py를 먼저 한 번 돌려 캐시가 있어야 한다):
     uv run python -m scripts.person_error_review data/labels/count_301_2026-11-30_2026-12-04
+    uv run python -m scripts.person_error_review data/labels/count_304_2026-10-13_2026-10-19 --room 304 --every-minutes 40 --combo chosen
+결과: data/person/errors/<정답지 폴더>/ (강의실·정답지가 섞이지 않게 폴더를 나눈다)
 """
 
 import argparse
@@ -25,9 +27,9 @@ from geometry.roi import is_point_in_polygon
 from presence.person_count import anchor_point
 from presence.zone_loader import load_zones
 from scripts.data_root import resolve_data_root
-from scripts.person_count_eval import (BASELINE, EVERY_MINUTES, OUT_DIR, SEAT_CAMERAS, WIDE_CAMERA,
-                                       predict, read_truth)
-from seat.seat_roi_loader import load_seat_rois
+from scripts.person_count_eval import (BASELINE, CHOSEN, EVERY_MINUTES, OUT_DIR, predict, read_truth,
+                                       room_cameras)
+from seat.seat_roi_loader import load_seat_image_sizes, load_seat_rois
 
 TILE_W, TILE_H = 960, 540
 
@@ -63,29 +65,35 @@ def main() -> None:
     parser.add_argument("labels", type=Path)
     parser.add_argument("--room", default="301")
     parser.add_argument("--root")
+    parser.add_argument("--every-minutes", type=int, default=EVERY_MINUTES, help="정답지를 만들 때 쓴 간격")
+    parser.add_argument("--combo", choices=["baseline", "chosen"], default="baseline",
+                        help="baseline: 10월 기본값(conf 0.5) / chosen: 301호에서 고른 조합(conf 0.25, 검증용)")
     args = parser.parse_args()
 
     truth = read_truth(args.labels)
     cache = pickle.loads((OUT_DIR / f"cache_{args.labels.name}.pkl").read_bytes())
     seat_rois, zones = load_seat_rois(args.room), load_zones(args.room)
-    seat_imgsz, wide_method, conf, anchor = BASELINE
+    combo = CHOSEN if args.combo == "chosen" else BASELINE
+    seat_imgsz, wide_method, conf, anchor = combo
+    sizes = load_seat_image_sizes(args.room)
+    seat_cameras, wide_camera = room_cameras(args.room)   # 304호: CCTV 1~3, 광각 없음
 
     wrong = {}
     for k in sorted(truth):
         entry = cache.get(k)
         if entry is None or entry["missing"]:
             continue
-        p = predict(entry, seat_rois, zones, *BASELINE)
+        p = predict(entry, seat_rois, zones, *combo, sizes)
         t = truth[k]
         seat_truth = t["seat"]
         if p.seated != seat_truth:
             wrong[k] = (t, p, seat_truth)
     print(f"좌석 인원이 틀린 묶음 {len(wrong)}개")
 
-    out_dir = OUT_DIR / "errors"
+    out_dir = OUT_DIR / "errors" / args.labels.name
     out_dir.mkdir(parents=True, exist_ok=True)
-    source = SnapshotSource(resolve_data_root(args.root), args.room, SEAT_CAMERAS + [WIDE_CAMERA],
-                            start=min(wrong), end=max(wrong), every_minutes=EVERY_MINUTES)
+    source = SnapshotSource(resolve_data_root(args.root), args.room, seat_cameras + ([wide_camera] if wide_camera else []),
+                            start=min(wrong), end=max(wrong), every_minutes=args.every_minutes)
     for bundle in source:
         k = bundle.captured_at.replace(second=0, microsecond=0)
         if k not in wrong:
@@ -93,14 +101,20 @@ def main() -> None:
         t, p, seat_truth = wrong[k]
         entry = cache[k]
         tiles = []
-        for cam in SEAT_CAMERAS:
+        # 그 날짜에 없던 카메라(304호 10월의 CCTV 4)는 캐시에도 없으므로 캐시에 있는 카메라만 그린다
+        for cam in [c for c in seat_cameras if c in entry["seat"][seat_imgsz]]:
             img = draw_camera(bundle.frames[cam].image, entry["seat"][seat_imgsz][cam], seat_rois[cam], (0, 0, 255), conf, anchor)
             text(img, cam, 20, 60, 1.8, (0, 255, 0))
             tiles.append(cv2.resize(img, (TILE_W, TILE_H), interpolation=cv2.INTER_AREA))
-        wide = draw_camera(bundle.frames[WIDE_CAMERA].image, entry["wide"][wide_method],
-                           zones[WIDE_CAMERA].polygons, (255, 160, 0), conf, anchor)
-        wide = cv2.resize(wide, (TILE_W * 2, int(TILE_W * 2 * wide.shape[0] / wide.shape[1])), interpolation=cv2.INTER_AREA)
-        sheet = np.vstack([np.hstack(tiles[:2]), np.hstack(tiles[2:]), wide])
+        if len(tiles) % 2:   # 304호처럼 카메라가 홀수면 빈 칸을 채워 2열 격자를 맞춘다
+            tiles.append(np.zeros((TILE_H, TILE_W, 3), np.uint8))
+        rows = [np.hstack(tiles[i:i + 2]) for i in range(0, len(tiles), 2)]
+        if wide_camera:
+            wide = draw_camera(bundle.frames[wide_camera].image, entry["wide"][wide_method],
+                               zones[wide_camera].polygons, (255, 160, 0), conf, anchor)
+            rows.append(cv2.resize(wide, (TILE_W * 2, int(TILE_W * 2 * wide.shape[0] / wide.shape[1])),
+                                   interpolation=cv2.INTER_AREA))
+        sheet = np.vstack(rows)
         text(sheet, f"{k:%m-%d %H:%M}  truth total {t['total']} = seat {seat_truth} / desk {t['교탁']} / aisle {t['복도']}   "
                     f"pred total {p.total} = seat {p.seated} / desk {p.zone_counts.get('교탁', 0)} / aisle {p.zone_counts.get('복도', 0)}   "
                     f"seats({p.seat_count}) {' '.join(sorted(p.occupied_seats, key=int))}", 20, TILE_H * 2 - 20, 1.0, (0, 255, 255))
