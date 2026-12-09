@@ -40,6 +40,18 @@ def load_seat_rois(room: str) -> dict[str, dict[str, list[list[int]]]]:
     return build_seat_rois(config)
 
 
+def load_seat_image_sizes(room: str) -> dict[str, tuple[int, int]]:
+    """카메라별 좌석 ROI를 그린 사진 크기 (classroom_<room>.json의 image_size).
+
+    왜 카메라마다 적나: 301호는 1920x1080, 304호는 2688x1520처럼 강의실·카메라마다 다르다.
+    ROI 좌표는 그린 사진의 픽셀 기준이라, 다른 크기의 사진에 쓰면 엉뚱한 곳을 가리킨다.
+    image_size가 없는 카메라는 결과에서 빠진다 (크기 확인을 하지 않음).
+    """
+    with open(CONFIG_DIR / f"classroom_{room}.json", encoding="utf-8") as f:
+        config = json.load(f)
+    return {cam["name"]: tuple(cam["image_size"]) for cam in config["classrooms"][0]["cameras"] if cam.get("image_size")}
+
+
 def build_seat_rois(config: dict) -> dict[str, dict[str, list[list[int]]]]:
     """JSON에서 읽은 dict → 카메라별 좌석 다각형.
 

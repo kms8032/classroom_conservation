@@ -130,7 +130,11 @@
                 1076
               ]
             ]
-          }
+          },
+          "image_size": [
+            1920,
+            1080
+          ]
         },
         {
           "camera_id": "CMQHMT4GB",
@@ -294,7 +298,11 @@
                 467
               ]
             ]
-          }
+          },
+          "image_size": [
+            1920,
+            1080
+          ]
         },
         {
           "camera_id": "CMQHMTVNB",
@@ -496,7 +504,11 @@
                 763
               ]
             ]
-          }
+          },
+          "image_size": [
+            1920,
+            1080
+          ]
         },
         {
           "camera_id": "CMQHMUEHM",
@@ -641,7 +653,11 @@
                 451
               ]
             ]
-          }
+          },
+          "image_size": [
+            1920,
+            1080
+          ]
         },
         {
           "name": "CCTV 5",
@@ -650,7 +666,11 @@
           "view_group": "wide",
           "seat_count": 0,
           "seat_ids": [],
-          "seat_lines": {}
+          "seat_lines": {},
+          "image_size": [
+            3632,
+            1632
+          ]
         }
       ],
       "light": {

@@ -9,6 +9,8 @@
 
 좌석 모드(--seats): 지금 좌석 ROI를 불러와 꼭짓점을 끌어 옮기거나, 지우고 다시 찍는다.
 좌석 번호 목록(seat_ids)은 바꾸지 않는다 — 좌석이 어느 카메라에 보이는지는 그대로이고 경계만 고친다.
+단, 좌석이 하나도 없는 카메라(304호처럼 새 강의실)는 "+ 좌석 추가" 버튼으로 번호를 붙여 새로 그린다.
+그때는 그린 좌석이 그 카메라의 seat_ids가 된다 (2026-12-09 추가).
 classroom_<room>.json은 json.dumps(indent=2) 형식 그대로 다시 쓰므로 git diff에는 좌표만 바뀐다.
 
 좌표는 원본 사진 픽셀 기준으로 저장하고, image_size를 함께 적는다.
@@ -22,6 +24,7 @@ classroom_<room>.json은 json.dumps(indent=2) 형식 그대로 다시 쓰므로 
     uv run python -m scripts.roi_draw_pack --seats --camera "CCTV 1" --at "2026-12-04 07:00"
     uv run python -m scripts.roi_draw_pack --apply ~/Downloads/zones_301_CCTV_5.json
     uv run python -m scripts.roi_draw_pack --apply ~/Downloads/seats_301_CCTV_1.json
+    uv run python -m scripts.roi_draw_pack --room 304 --seats --camera "CCTV 1" --at "2026-10-14 08:00"   # 새 좌석
 """
 
 import argparse
@@ -65,6 +68,11 @@ def load_zones(room: str) -> dict:
                      "좌석 ROI는 classroom_<room>.json에 따로 있다"}
 
 
+def camera_names(room: str) -> list[str]:
+    config = json.loads(classroom_path(room).read_text(encoding="utf-8"))
+    return [c["name"] for c in config["classrooms"][0]["cameras"]]
+
+
 def find_photo(root: Path, room: str, camera: str, at: datetime):
     """at에 가장 가까운 그 카메라 사진 1장 (매핑을 거치므로 폴더 번호를 몰라도 된다)."""
     source = SnapshotSource(root, room, [camera], start=at - timedelta(minutes=SEARCH_MIN),
@@ -95,6 +103,7 @@ HTML = """<!DOCTYPE html>
  이미 있는 꼭짓점은 끌어서 옮길 수 있다 (고른 구역의 점만). 되돌리기 = 마지막 점 지우기.
  다 그리면 "JSON 내려받기" → 이 PC에서 --apply 로 적용.<br>__GUIDE__</div>
 <div id="zones"></div>
+<button id="add" onclick="addSeat()" style="display:none">+ 좌석 추가</button>
 <button onclick="undo()">되돌리기</button>
 <button onclick="clearZone()">이 구역 지우기</button>
 <button onclick="download()">JSON 내려받기</button>
@@ -106,6 +115,14 @@ const scale = META.image_size[0] / __DISPLAY_W__;
 const zones = __ZONES__;        // 구역 이름 → [[x, y], ...] (원본 픽셀)
 const colors = ["#ff3b30", "#34c759", "#0a84ff", "#ff9f0a", "#bf5af2"];
 let current = Object.keys(zones)[0];
+// 새 좌석 모드: 좌석 번호를 직접 붙여 추가한다 (기존 좌석을 고치는 모드에서는 번호 목록을 바꾸지 않는다)
+if (META.new_seats) document.getElementById("add").style.display = "inline";
+function addSeat() {
+  const name = (prompt("좌석 번호 (숫자, 강의실 배치도 기준)") || "").trim();
+  if (!/^[0-9]+$/.test(name)) { if (name) alert("숫자만 넣어 주세요"); return; }
+  if (zones[name]) { alert(name + "번은 이미 있습니다"); return; }
+  zones[name] = []; current = name; draw();
+}
 const img = new Image();
 img.src = "data:image/jpeg;base64,__IMAGE__";
 const cv = document.getElementById("c"), ctx = cv.getContext("2d");
@@ -117,6 +134,7 @@ function buttons() {
 }
 function draw() {
   ctx.drawImage(img, 0, 0, cv.width, cv.height);
+  if (!current) { buttons(); return; }
   Object.keys(zones).forEach((z, i) => {
     const pts = zones[z].map(([x, y]) => [x / scale, y / scale]);
     if (!pts.length) return;
@@ -138,6 +156,7 @@ function toImage(e) {
   return [Math.round((e.clientX - r.left) * scale), Math.round((e.clientY - r.top) * scale)];
 }
 cv.onmousedown = e => {
+  if (!current) { alert("먼저 '+ 좌석 추가'로 좌석 번호를 만드세요"); return; }
   const [x, y] = toImage(e);
   dragIndex = zones[current].findIndex(([px, py]) => Math.hypot(px - x, py - y) / scale < 10);
   moved = false;
@@ -147,12 +166,17 @@ cv.onmousemove = e => {
   zones[current][dragIndex] = toImage(e); moved = true; draw();
 };
 cv.onmouseup = e => {
+  if (!current) return;
   if (dragIndex < 0) { zones[current].push(toImage(e)); draw(); }
   dragIndex = -1;
 };
-function undo() { zones[current].pop(); draw(); }
-function clearZone() { zones[current] = []; draw(); }
-function result() { return { ...META, zones }; }
+function undo() { if (current) { zones[current].pop(); draw(); } }
+function clearZone() { if (current) { zones[current] = []; draw(); } }
+function result() {
+  // 새 좌석 모드에서는 점을 하나도 안 찍은 좌석을 빼고 저장한다 (번호만 추가하고 안 그린 경우)
+  const out = META.new_seats ? Object.fromEntries(Object.entries(zones).filter(([, p]) => p.length)) : zones;
+  return { ...META, zones: out };
+}
 function download() {
   const bad = Object.keys(zones).filter(z => zones[z].length > 0 && zones[z].length < 3);
   if (bad.length) { alert("점이 3개 미만인 구역: " + bad.join(", ")); return; }
@@ -174,12 +198,14 @@ def make_page(args) -> None:
     ok, jpg = cv2.imencode(".jpg", shown, [cv2.IMWRITE_JPEG_QUALITY, 85])
     assert ok
 
+    new_seats = False
     if args.seats:
         # 지금 좌석 ROI(테두리 순서로 정리된 것)를 불러와 끌어서 고치게 한다
+        if args.camera not in camera_names(args.room):
+            raise SystemExit(f"classroom_{args.room}.json에 {args.camera}가 없습니다")
         seats = load_seat_rois(args.room).get(args.camera)
-        if not seats:
-            raise SystemExit(f"{args.camera}에는 좌석 ROI가 없습니다 (좌석 카메라: CCTV 1~4)")
-        zones = dict(sorted(seats.items(), key=lambda kv: int(kv[0])))
+        new_seats = not seats   # 좌석이 하나도 없는 카메라 → 새로 그린다
+        zones = dict(sorted((seats or {}).items(), key=lambda kv: int(kv[0])))
         kind, guide = "seats", SEAT_GUIDE
     else:
         # 이미 그린 구역이 있으면 불러와서 고칠 수 있게 한다 (처음부터 다시 그리지 않도록)
@@ -187,7 +213,7 @@ def make_page(args) -> None:
         zones = {name: saved.get(name, []) for name in args.zones}
         kind, guide = "zones", ZONE_GUIDE
     meta = {"kind": kind, "room": args.room, "camera": args.camera, "photo": str(frame.path),
-            "image_size": [width, height]}
+            "image_size": [width, height], "new_seats": new_seats}
 
     page = (HTML.replace("__TITLE__", f"{args.room}호 {args.camera} · {frame.captured_at:%Y-%m-%d %H:%M}")
                 .replace("__META__", json.dumps(meta, ensure_ascii=False))
@@ -229,6 +255,9 @@ def apply_seats(drawn: dict) -> None:
         raise SystemExit(f"{path.name}에 {drawn['camera']}가 없습니다")
 
     seats = drawn["zones"]
+    if not camera.get("seat_ids"):
+        apply_new_seats(path, config, camera, drawn)
+        return
     expected = {str(s) for s in camera["seat_ids"]}
     if set(seats) != expected:
         raise SystemExit(f"좌석 번호가 설정과 다릅니다: 설정 {sorted(expected, key=int)}, 그린 것 {sorted(seats, key=int)}")
@@ -249,6 +278,32 @@ def apply_seats(drawn: dict) -> None:
     path.write_text(json.dumps(config, ensure_ascii=False, indent=2), encoding="utf-8")
     changed = [s for s in seats if camera["seat_lines"][s] is not old[s]]
     print(f"{drawn['camera']}: 좌석 {len(seats)}개 중 {len(changed)}개 바뀜 ({', '.join(changed) or '없음'}) → {path}")
+
+
+def apply_new_seats(path: Path, config: dict, camera: dict, drawn: dict) -> None:
+    """좌석이 없던 카메라에 새 좌석을 넣는다. 그린 좌석 번호가 그대로 seat_ids가 된다."""
+    seats = {s: pts for s, pts in drawn["zones"].items() if pts}
+    if not seats:
+        raise SystemExit("그린 좌석이 없습니다")
+    bad = [s for s in seats if not s.isdigit()]
+    short = [s for s, pts in seats.items() if len(pts) < 3]
+    if bad or short:
+        raise SystemExit(f"숫자가 아닌 좌석 번호: {bad or '없음'} / 점이 3개 미만: {short or '없음'}")
+    if camera.get("image_size") and list(camera["image_size"]) != list(drawn["image_size"]):
+        raise SystemExit(f"사진 크기 {drawn['image_size']}가 설정 {camera['image_size']}와 다릅니다")
+    order = sorted(seats, key=int)
+    camera["seat_ids"] = order
+    camera["seat_lines"] = {s: seats[s] for s in order}
+    camera["image_size"] = list(drawn["image_size"])
+    build_seat_rois(config)   # loader 검사를 통과하는지 먼저 확인
+
+    # 다른 카메라와 번호가 겹치면 "같은 좌석을 두 카메라가 본다"는 뜻이 된다 (301호 12번처럼). 의도한 것인지 보이게 알린다
+    others = {s: c["name"] for c in config["classrooms"][0]["cameras"] if c is not camera for s in c.get("seat_ids", [])}
+    shared = [f"{s}번({others[s]})" for s in order if s in others]
+    path.write_text(json.dumps(config, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"{drawn['camera']}: 새 좌석 {len(order)}개 ({', '.join(order)}) → {path}")
+    if shared:
+        print(f"  다른 카메라와 겹치는 번호: {', '.join(shared)} — 같은 좌석을 두 카메라가 보는 것이 맞는지 확인하세요")
 
 
 def main() -> None:

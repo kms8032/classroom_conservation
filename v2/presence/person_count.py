@@ -31,7 +31,7 @@ from presence.zone_loader import Zones
 
 CONF_SURE = 0.5         # 이 이상이면 사람으로 확정 (CLAUDE.md·10월 실험과 같은 값)
 KEYPOINT_MIN = 0.5      # 키포인트 신뢰도가 이보다 낮으면 "안 보임"으로 본다 (10월 실험 KPT_MIN과 같은 값)
-SEAT_IMAGE_SIZE = (1920, 1080)   # 좌석 ROI(classroom_<room>.json)를 그린 사진 크기
+SEAT_IMAGE_SIZE = (1920, 1080)   # seat_image_sizes를 주지 않을 때 쓰는 301호 좌석 카메라 크기 (304호는 2688x1520)
 ANCHORS = ("bbox_center", "hip")
 
 Point = tuple[float, float]
@@ -199,13 +199,16 @@ def count_people(detections_by_camera: dict[str, list[Detection]],
                  image_sizes: dict[str, tuple[int, int]] | None = None,
                  missing: list[str] | None = None,
                  anchor: str = "bbox_center",
-                 conf_sure: float = CONF_SURE) -> CountResult:
+                 conf_sure: float = CONF_SURE,
+                 seat_image_sizes: dict[str, tuple[int, int]] | None = None) -> CountResult:
     """묶음 하나 → CountResult.
 
     detections_by_camera: 사진이 있는 카메라만 넣는다. 빠진 카메라는 missing으로 따로 받는다
     image_sizes: 주면 ROI를 그린 크기와 같은지 확인한다 (스냅샷 평가에서는 넣는 것을 권장)
     anchor: anchor_point의 method ("bbox_center" / "hip") — 두 방식을 비교하기 위한 인자
     conf_sure: 확정 기준 (평가에서 조합 비교용)
+    seat_image_sizes: 좌석 카메라별 ROI를 그린 사진 크기 (seat.seat_roi_loader.load_seat_image_sizes).
+        안 주면 SEAT_IMAGE_SIZE(301호 1920x1080)로 확인한다
     """
     points_by_camera: dict[str, list[Point]] = {}
     zone_counts: dict[str, int] = {}
@@ -219,7 +222,8 @@ def count_people(detections_by_camera: dict[str, list[Detection]],
 
         if camera in seat_rois:
             if image_sizes and camera in image_sizes:
-                check_image_size(camera, image_sizes[camera], SEAT_IMAGE_SIZE)
+                expected = (seat_image_sizes or {}).get(camera, SEAT_IMAGE_SIZE)
+                check_image_size(camera, image_sizes[camera], expected)
             points_by_camera[camera] = points
         elif camera in zones_by_camera:
             zones = zones_by_camera[camera]

@@ -43,17 +43,18 @@ from openpyxl import load_workbook
 
 from detect.person_detector import PersonDetector
 from detect.tiling import detect_wide
+from frames.camera_mapping import CameraMapping
 from frames.snapshot_source import SnapshotSource
 from presence.person_count import count_people
 from presence.zone_loader import load_zones
 from scripts.data_root import resolve_data_root
-from seat.seat_roi_loader import load_seat_rois
+from seat.seat_roi_loader import load_seat_image_sizes, load_seat_rois
 
 V2 = Path(__file__).resolve().parent.parent
 OUT_DIR = V2 / "data" / "person"
 MODEL = "yolo26x-pose.pt"
-SEAT_CAMERAS = ["CCTV 1", "CCTV 2", "CCTV 3", "CCTV 4"]
-WIDE_CAMERA = "CCTV 5"
+SEAT_CAMERAS = ["CCTV 1", "CCTV 2", "CCTV 3", "CCTV 4"]   # 301호 (다른 강의실은 room_cameras로 구한다)
+WIDE_CAMERA = "CCTV 5"                                      # 301호 광각. 구역(zones_<room>.json)이 있는 카메라만 광각으로 다룬다
 
 SEAT_IMGSZ = [640, 1280]
 WIDE_METHODS = {"원본-1280": (1, 1280), "3분할-1280": (3, 1280), "확대-2560": (1, 2560)}
@@ -82,7 +83,8 @@ def read_truth(folder: Path, count_means: str = COUNT_MEANS) -> dict[datetime, d
     wb = load_workbook(path, data_only=True)
     ws = next((wb[n] for n in wb.sheetnames if nfc(n) == "정답"), wb.worksheets[0])   # 맥에서 다시 저장하면 "시트1"
     head = [nfc(c.value) for c in ws[1]]
-    col = {name: head.index(name) for name in ("날짜", "시각", "인원", "교탁", "복도", "메모")}
+    col = {name: head.index(name) for name in ("날짜", "시각", "인원", "메모")}
+    zone_col = {name: head.index(name) for name in ("교탁", "복도") if name in head}   # 광각 없는 강의실(304호)은 없음
     truth = {}
     for row in ws.iter_rows(min_row=2, values_only=True):
         if row[col["인원"]] is None:
@@ -90,7 +92,8 @@ def read_truth(folder: Path, count_means: str = COUNT_MEANS) -> dict[datetime, d
         day, at = row[col["날짜"]], row[col["시각"]]
         day = day.date() if isinstance(day, datetime) else datetime.fromisoformat(str(day)).date()
         at = at if isinstance(at, time) else time.fromisoformat(str(at)[:5])
-        count, desk, aisle = int(row[col["인원"]]), int(row[col["교탁"]] or 0), int(row[col["복도"]] or 0)
+        count = int(row[col["인원"]])
+        desk, aisle = (int(row[zone_col[z]] or 0) if z in zone_col else 0 for z in ("교탁", "복도"))
         seat = count if count_means == "seat" else count - desk - aisle
         truth[datetime.combine(day, at)] = {
             "total": seat + desk + aisle, "seat": seat, "교탁": desk, "복도": aisle,
@@ -99,10 +102,18 @@ def read_truth(folder: Path, count_means: str = COUNT_MEANS) -> dict[datetime, d
     return truth
 
 
+def room_cameras(room: str) -> tuple[list[str], str | None]:
+    """(좌석 카메라 목록, 광각 카메라 또는 None). 304호처럼 광각이 없는 강의실도 같은 코드로 채점하기 위함."""
+    wide = WIDE_CAMERA if WIDE_CAMERA in load_zones(room) else None
+    seat = [c for c in CameraMapping.from_file().camera_ids(room) if c != wide]
+    return seat, wide
+
+
 def run_detection(root: Path, room: str, truth: dict) -> dict:
     """{시각: {"missing": [...], "sizes": {...}, "seat": {imgsz: {카메라: [Detection]}}, "wide": {방식: [Detection]}}}"""
     start, end = min(truth), max(truth).replace(hour=23, minute=59)
-    source = SnapshotSource(root, room, SEAT_CAMERAS + [WIDE_CAMERA], start=start.replace(hour=0, minute=0),
+    seat_cameras, wide_camera = room_cameras(room)
+    source = SnapshotSource(root, room, seat_cameras + ([wide_camera] if wide_camera else []), start=start.replace(hour=0, minute=0),
                             end=end, time_range=TIME_RANGE, every_minutes=EVERY_MINUTES)
     detectors = {size: PersonDetector(MODEL, imgsz=size) for size in sorted(set(SEAT_IMGSZ) | {s for _, s in WIDE_METHODS.values()})}
     cache = {}
@@ -114,7 +125,7 @@ def run_detection(root: Path, room: str, truth: dict) -> dict:
         for camera, frame in bundle.frames.items():
             image = frame.image
             entry["sizes"][camera] = (image.shape[1], image.shape[0])
-            if camera == WIDE_CAMERA:
+            if camera == wide_camera:
                 for method, (tiles, size) in WIDE_METHODS.items():
                     entry["wide"][method] = detect_wide(detectors[size], image, tiles=tiles)
             else:
@@ -127,12 +138,12 @@ def run_detection(root: Path, room: str, truth: dict) -> dict:
     return cache
 
 
-def predict(entry: dict, seat_rois, zones, seat_imgsz, wide_method, conf, anchor):
+def predict(entry: dict, seat_rois, zones, seat_imgsz, wide_method, conf, anchor, seat_image_sizes=None):
     detections = dict(entry["seat"][seat_imgsz])
     if wide_method in entry["wide"]:
         detections[WIDE_CAMERA] = entry["wide"][wide_method]
     return count_people(detections, seat_rois, zones, image_sizes=entry["sizes"], missing=entry["missing"],
-                        anchor=anchor, conf_sure=conf)
+                        anchor=anchor, conf_sure=conf, seat_image_sizes=seat_image_sizes)
 
 
 def rate(hits: int, n: int) -> str:
@@ -161,6 +172,7 @@ def main() -> None:
         cache_path.write_bytes(pickle.dumps(cache))
 
     seat_rois, zones = load_seat_rois(args.room), load_zones(args.room)
+    sizes = load_seat_image_sizes(args.room)
     keys = sorted(k for k in truth if k in cache)
     complete = [k for k in keys if not cache[k]["missing"]]
     with_people = [k for k in complete if truth[k]["total"] > 0]
@@ -168,8 +180,10 @@ def main() -> None:
           f"(1명 이상 {len(with_people)}, 0명 {len(complete) - len(with_people)}) · 빠진 묶음 {len(keys) - len(complete)}")
 
     summary = []
-    for seat_imgsz, wide_method, conf, anchor in itertools.product(SEAT_IMGSZ, WIDE_METHODS, CONFS, ANCHORS):
-        preds = {k: predict(cache[k], seat_rois, zones, seat_imgsz, wide_method, conf, anchor) for k in complete}
+    _, wide_camera = room_cameras(args.room)
+    wide_options = list(WIDE_METHODS) if wide_camera else ["없음"]   # 광각이 없는 강의실은 광각 방식 비교를 건너뛴다
+    for seat_imgsz, wide_method, conf, anchor in itertools.product(SEAT_IMGSZ, wide_options, CONFS, ANCHORS):
+        preds = {k: predict(cache[k], seat_rois, zones, seat_imgsz, wide_method, conf, anchor, sizes) for k in complete}
         diff = {k: preds[k].total - truth[k]["total"] for k in complete}
         row = {"좌석 imgsz": seat_imgsz, "광각": wide_method, "conf": conf, "기준점": anchor}
         for name, part in (("전체", complete), ("1명 이상", with_people)):
@@ -182,13 +196,13 @@ def main() -> None:
             row[f"{zone} 정확"] = rate(sum(preds[k].zone_counts.get(zone, 0) == truth[k][zone] for k in complete), len(complete))
         summary.append(row)
 
-        if (seat_imgsz, wide_method, conf, anchor) == BASELINE:
+        if (seat_imgsz, conf, anchor) == (BASELINE[0], BASELINE[2], BASELINE[3]) and wide_method in (BASELINE[1], "없음"):
             with open(OUT_DIR / f"count_detail_{tag}.csv", "w", newline="", encoding="utf-8-sig") as f:
                 w = csv.writer(f)
                 w.writerow(["시각", "정답", "예측", "차이", "정답 교탁", "예측 교탁", "정답 복도", "예측 복도",
                             "좌석", "애매 수", "메모"])
                 for k in keys:
-                    p = predict(cache[k], seat_rois, zones, *BASELINE)
+                    p = predict(cache[k], seat_rois, zones, seat_imgsz, wide_method, conf, anchor, sizes)
                     t = truth[k]
                     w.writerow([f"{k:%Y-%m-%d %H:%M}", t["total"], p.total, p.total - t["total"], t["교탁"],
                                 p.zone_counts.get("교탁", 0), t["복도"], p.zone_counts.get("복도", 0),
@@ -206,7 +220,8 @@ def main() -> None:
     print(f"\n조합 {len(summary)}개 중 상위 8개 (1명 이상 정확 순), 목표: 정확 85% · ±1 95%")
     for row in sorted(summary, key=score_of, reverse=True)[:8]:
         print("  " + " | ".join(f"{k} {v}" for k, v in row.items()))
-    base = next(r for r in summary if (r["좌석 imgsz"], r["광각"], r["conf"], r["기준점"]) == BASELINE)
+    base = next((r for r in summary if (r["좌석 imgsz"], r["광각"], r["conf"], r["기준점"]) == BASELINE),
+                next(r for r in summary if (r["좌석 imgsz"], r["conf"], r["기준점"]) == (BASELINE[0], BASELINE[2], BASELINE[3])))
     print("\n기본 조합: " + " | ".join(f"{k} {v}" for k, v in base.items()))
     print(f"→ {OUT_DIR / f'count_eval_{tag}.csv'}")
 
