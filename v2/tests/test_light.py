@@ -83,14 +83,14 @@ def test_알_수_없는_지표_이름은_오류():
 # ──────────────────────────────────────────────
 # 한 번의 판정
 # ──────────────────────────────────────────────
-def test_기준값_이상이면_켜짐():
+def test_above_방향_기준값_이상이면_켜짐():
     result = judge_light(bundle({"CCTV 4": color_image(0.3)}), CONFIG)
     assert result.status is LightStatus.ON
     assert result.camera == "CCTV 4"
     assert not result.used_backup
 
 
-def test_기준값_미만이면_꺼짐():
+def test_above_방향_기준값_미만이면_꺼짐():
     assert judge_light(bundle({"CCTV 4": color_image(0.05)}), CONFIG).status is LightStatus.OFF
 
 
@@ -115,6 +115,45 @@ def test_카메라가_모두_빠지면_알_수_없음():
 def test_차이는_값_빼기_기준값():
     result = judge_light(bundle({"CCTV 4": color_image(0.3)}), CONFIG)
     assert result.margin == pytest.approx(result.value - 13.4, abs=0.01)
+
+
+# dark_pct는 불을 켜면 작아지는 지표라 "below" 방향으로 쓴다.
+# color_image의 빨강(0,0,150)은 밝기 약 45라 어두운 픽셀(60 미만)이다 → dark_pct = (1 - white_ratio) * 100
+CONFIG_BELOW = LightConfig(
+    rules=[LightCameraRule(camera="CCTV 4", metric="dark_pct", threshold=70.0, on_when="below")],
+    confirm_count=2,
+)
+
+
+def test_below_방향_기준값보다_작으면_켜짐():
+    result = judge_light(bundle({"CCTV 4": color_image(0.5)}), CONFIG_BELOW)  # dark_pct 50
+    assert result.status is LightStatus.ON
+    assert result.on_when == "below"
+
+
+def test_below_방향_기준값보다_크면_꺼짐():
+    assert judge_light(bundle({"CCTV 4": color_image(0.1)}), CONFIG_BELOW).status is LightStatus.OFF  # 90
+
+
+def test_below_방향_기준값과_같으면_켜짐():
+    # 채점 스크립트((값-기준값)*방향 >= 0)와 같은 경계 규칙이어야 문서 숫자와 운영 판정이 맞는다
+    result = judge_light(bundle({"CCTV 4": color_image(0.3)}), CONFIG_BELOW)  # dark_pct 70
+    assert result.value == pytest.approx(70.0)
+    assert result.status is LightStatus.ON
+
+
+def test_below_방향_차이는_켜짐_쪽이_양수():
+    on = judge_light(bundle({"CCTV 4": color_image(0.5)}), CONFIG_BELOW)   # 50 → 켜짐 쪽으로 20
+    off = judge_light(bundle({"CCTV 4": color_image(0.1)}), CONFIG_BELOW)  # 90 → 꺼짐 쪽으로 20
+    assert on.margin == pytest.approx(20.0, abs=0.01)
+    assert off.margin == pytest.approx(-20.0, abs=0.01)
+
+
+def test_below_방향도_적외선이면_꺼짐():
+    # 적외선 사진은 회색이라 dark_pct가 0(= 아주 켜짐 쪽)이어도 규칙 1이 먼저다
+    result = judge_light(bundle({"CCTV 4": infrared_image(250)}), CONFIG_BELOW)
+    assert result.status is LightStatus.OFF
+    assert result.margin is None
 
 
 # ──────────────────────────────────────────────
@@ -161,8 +200,10 @@ def test_같은_상태가_계속되면_변화_없음():
 def test_301호_설정을_읽음():
     config = load_light_config("301")
     assert [r.camera for r in config.rules] == ["CCTV 4", "CCTV 1"]
-    assert config.rules[0].metric == "bright_pct"
-    assert config.rules[0].threshold == 13.4
+    # 2026-12-09 확정: 두 카메라 모두 dark_pct (작을수록 켜짐)
+    assert [r.metric for r in config.rules] == ["dark_pct", "dark_pct"]
+    assert [r.on_when for r in config.rules] == ["below", "below"]
+    assert config.rules[0].threshold == 34.93
 
 
 def test_잘못된_설정은_한_번에_알려줌():
@@ -173,6 +214,22 @@ def test_잘못된_설정은_한_번에_알려줌():
         parse_light_config(config)
     assert "알 수 없는 지표" in str(error.value)
     assert "confirm_count" in str(error.value)
+
+
+def test_on_when을_안_적으면_above():
+    config = {"classrooms": [{"light": {"cameras": [
+        {"name": "CCTV 4", "metric": "brightness", "threshold": 100},
+    ]}}]}
+    assert parse_light_config(config).rules[0].on_when == "above"
+
+
+def test_on_when_오타는_오류():
+    # 오타를 기본값(above)으로 넘기면 dark_pct 판정이 통째로 거꾸로 되므로 설정을 읽을 때 막아야 한다
+    config = {"classrooms": [{"light": {"cameras": [
+        {"name": "CCTV 4", "metric": "dark_pct", "on_when": "bellow", "threshold": 34.93},
+    ]}}]}
+    with pytest.raises(ValueError, match="on_when"):
+        parse_light_config(config)
 
 
 def test_light_항목이_없으면_오류():
