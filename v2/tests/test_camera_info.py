@@ -30,6 +30,17 @@ def test_제조사별로_주소_경로가_다름(monkeypatch):
     assert build_rtsp_url("10.0.0.5", "hikvision").endswith("@10.0.0.5:554/Streaming/Channels/201")
 
 
+def test_IP에_포트를_붙이면_그_포트로_접속함(monkeypatch):
+    for key, value in FAKE_ENV.items():
+        monkeypatch.setenv(key, value)
+
+    # 중계 PC를 거칠 때: 카메라마다 다른 포트, 공통 CAM_PORT(554)는 무시
+    assert build_rtsp_url("10.30.23.22:8554", "tplink").endswith("@10.30.23.22:8554/stream1")
+    assert build_rtsp_url("10.30.23.22:8558", "hikvision").endswith(
+        "@10.30.23.22:8558/Streaming/Channels/201"
+    )
+
+
 def test_비밀번호_특수문자는_인코딩됨(monkeypatch):
     for key, value in FAKE_ENV.items():
         monkeypatch.setenv(key, value)
@@ -70,3 +81,26 @@ def test_camera_id는_없어도_됨(monkeypatch):
 
     assert cameras["CCTV 1"].camera_id == "CMQHMSGP4"
     assert cameras["CCTV 5"].camera_id is None
+
+
+def test_모든_IP에_포트가_있으면_CAM_PORT_없어도_됨(monkeypatch):
+    for key, value in FAKE_ENV.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.delenv("CAM_PORT")
+    for i in range(1, 6):
+        monkeypatch.setenv(f"CAM_301_IP{i}", f"10.30.23.22:{8553 + i}")
+    monkeypatch.setattr(camera_info, "load_env", lambda: None)
+
+    urls = [cam.rtsp_url for cam in load_cameras("301")]
+    assert urls[0].endswith("@10.30.23.22:8554/stream1")
+    assert urls[4].endswith("@10.30.23.22:8558/Streaming/Channels/201")
+
+
+def test_포트_없는_IP가_있는데_CAM_PORT도_없으면_에러(monkeypatch):
+    for key, value in FAKE_ENV.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.delenv("CAM_PORT")
+    monkeypatch.setattr(camera_info, "load_env", lambda: None)
+
+    with pytest.raises(KeyError, match="CAM_PORT"):
+        load_cameras("301")
