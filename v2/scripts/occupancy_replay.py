@@ -46,6 +46,7 @@ from light import LightReading, LightStatus, LightTracker
 from notify import ReportKind, ReportLog, RoomLists, SlackReport, classify_message
 from presence.alerts import Alert, AlertKind
 from presence.person_count import count_people
+from presence.camera_health import CameraHealth
 from presence.presence_tracker import Observation, people_present
 from presence.room_watcher import ExitCheck, RoomWatcher, WatchSettings
 from presence.watch_window import Schedule, is_watching
@@ -123,29 +124,44 @@ class ReplayResult:
 
 
 def replay(segments: list[list[Tick]], room: str, schedule: Schedule, reports: list[SlackReport],
-           settings: WatchSettings = WatchSettings(), light_confirm: int = 2) -> ReplayResult:
+           settings: WatchSettings = WatchSettings(), light_confirm: int = 2,
+           cameras: list[str] | None = None) -> ReplayResult:
+    """cameras를 주면 운영과 같이 5분 넘게 끊긴 카메라를 빼고 판정한다 (그림자 운영 재생용).
+    10분 스냅샷 재생은 주지 않는다: 한 번 빠지면 바로 10분이라 '오래 끊김'과 구분이 안 된다."""
     log = ReportLog(reports)
     alerts: list[Alert] = []
     checks: list[ExitCheck] = []
     for segment in segments:
         watcher = RoomWatcher(room, schedule, log, settings)   # 끊긴 뒤에는 재시작처럼 "알 수 없음"부터
         light = LightTracker(room, confirm_count=light_confirm)
+        health = CameraHealth(room, cameras) if cameras else None
         for t in segment:
             light.update(LightReading(room=room, captured_at=t.at, status=t.light))
-            alerts += watcher.update(Observation(t.at, t.people, t.missing), light.status)
+            missing, blind = t.missing, ()
+            if health is not None:
+                missing, blind, camera_alerts = health.update(t.at, t.missing)
+                alerts += camera_alerts
+            alerts += watcher.update(Observation(t.at, t.people, missing, blind), light.status)
         checks += watcher.checks
     return ReplayResult(alerts, checks)
 
 
 def covering_check(checks: list[ExitCheck], at: datetime) -> ExitCheck | None:
-    """그 시각을 보고 인정 범위에 넣는 점검 (여러 개면 가장 늦게 만든 것)."""
+    """그 시각을 보고 인정 범위에 넣는 점검.
+
+    여러 개면 실제 퇴실(마지막 검출이 있는 점검)을 먼저, 그중 가장 늦게 만든 것.
+    감시 시작·재시작 점검(마지막 검출 없음)은 범위가 감시 시작부터라 넓어서, 실제 퇴실 점검이 있으면 그쪽이 맞다
+    (12-10: 재시작 점검 16:05~21:41이 20:50 보고를 가로채 지연을 못 잼).
+    """
     found = [c for c in checks if c.window_start <= at <= c.window_end]
-    return found[-1] if found else None
+    exits = [c for c in found if c.last_seen is not None]
+    return (exits or found)[-1] if found else None
 
 
-def fake_misses(segments, room, schedule, closures: list[SlackReport], settings: WatchSettings) -> list[dict]:
+def fake_misses(segments, room, schedule, closures: list[SlackReport], settings: WatchSettings,
+                cameras: list[str] | None = None) -> list[dict]:
     """폐쇄 보고를 하나씩 지우고 재생 → 그 보고를 받아 줬던 점검이 미보고 알림을 냈나."""
-    base = replay(segments, room, schedule, closures, settings)
+    base = replay(segments, room, schedule, closures, settings, cameras=cameras)
     rows = []
     for report in closures:
         matched = covering_check(base.checks, report.posted_at)
@@ -153,7 +169,7 @@ def fake_misses(segments, room, schedule, closures: list[SlackReport], settings:
                "마지막검출": matched.last_seen if matched else None, "탐지": None, "알림": "", "알림시각": None, "지연분": None}
         if matched is not None:
             others = [r for r in closures if r is not report]
-            removed = replay(segments, room, schedule, others, settings)
+            removed = replay(segments, room, schedule, others, settings, cameras=cameras)
             check = covering_check(removed.checks, report.posted_at)
             hit = [a for a in removed.alerts
                    if a.kind in MISS_ALERTS and check is not None and a.details.get("window") == (check.window_start, check.window_end)]

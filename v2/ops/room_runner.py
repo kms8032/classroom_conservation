@@ -21,6 +21,7 @@ import cv2
 from frames import FrameBundle
 from light import LightConfig, LightReading, LightStatus, LightTracker, judge_light
 from notify.alert_sink import AlertSink
+from presence.camera_health import CameraHealth
 from presence.presence_tracker import Observation, people_present
 from presence.room_watcher import RoomWatcher
 from presence.watch_window import is_watching
@@ -47,6 +48,7 @@ class RoomRunner:
         self.conf = conf
         self.save_images = save_images
         self.image_dir = image_dir
+        self.health: CameraHealth | None = None   # 첫 묶음에서 카메라 목록을 보고 만든다
 
     def step(self, bundle: FrameBundle) -> list:
         started = time.perf_counter()
@@ -61,8 +63,13 @@ class RoomRunner:
             reading = LightReading(room=self.room, captured_at=now, status=LightStatus.UNKNOWN)
         light_change = self.light.update(reading)
 
+        # 5분 넘게 끊긴 카메라는 빼고 판정한다 (camera_health, 12-10 결정)
+        if self.health is None:
+            self.health = CameraHealth(self.room, sorted(set(bundle.frames) | set(bundle.missing)))
+        judged_missing, blind, camera_alerts = self.health.update(now, bundle.missing)
+
         presence_before = self.watcher.presence.status
-        alerts = self.watcher.update(Observation(now, people, tuple(bundle.missing)), self.light.status)
+        alerts = camera_alerts + self.watcher.update(Observation(now, people, judged_missing, blind), self.light.status)
         presence_after = self.watcher.presence.status
 
         # ── 기록 ──

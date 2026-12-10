@@ -92,7 +92,8 @@ def test_light_off_without_report_asks_to_check_after_window():
 def test_light_on_without_report_waits_ten_minutes_then_repeats():
     sim = used_until_2000(light_after=ON, until="20:24")
     light = [(t, k) for t, k in sim.kinds() if k in (AlertKind.LIGHT_ON_10MIN, AlertKind.LIGHT_REPEAT)]
-    assert light == [("20:13", AlertKind.LIGHT_ON_10MIN), ("20:18", AlertKind.LIGHT_REPEAT), ("20:23", AlertKind.LIGHT_REPEAT)]
+    # 마지막 검출 20:00부터 10분 → 20:10 (12-10 결정: 확정 20:03 기준이던 20:13에서 바뀜)
+    assert light == [("20:10", AlertKind.LIGHT_ON_10MIN), ("20:15", AlertKind.LIGHT_REPEAT), ("20:20", AlertKind.LIGHT_REPEAT)]
     assert not sim.of(AlertKind.REPORT_CHECK)    # 켜짐 + 보고 없음은 "잠깐 자리 비움" → 조명 알림으로만
 
 

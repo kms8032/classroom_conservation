@@ -14,7 +14,7 @@
 - 그래서 "시간표상 감시 시간 또는 개방 시각 전"을 감시 시간으로 본다. (2026-12-10, 사용자 확인 필요)
 """
 
-from datetime import datetime, time
+from datetime import datetime, time, timedelta
 from typing import Protocol
 
 MORNING_OPEN = time(8, 30)   # 기능정의서: 평일 08:30쯤 조교가 문을 연다
@@ -26,3 +26,17 @@ class Schedule(Protocol):
 
 def is_watching(schedule: Schedule, now: datetime, morning_open: time = MORNING_OPEN) -> bool:
     return schedule.is_monitoring(now) or now.time() < morning_open
+
+
+def watch_started(schedule: Schedule, now: datetime, limit: timedelta = timedelta(hours=24)) -> datetime:
+    """지금 이어지고 있는 감시 시간이 시작된 시각 (1분 단위로 거슬러 올라가 찾는다).
+
+    왜: 감시 시간 중간에 프로그램이 다시 시작되면(서비스 자동 재시작, WSL 재시작) 그 순간을
+    "감시 시작"으로 보면 안 된다. 그날 저녁 이미 올라온 폐쇄 보고를 못 보고 잘못된 "확인 요망"을 낸다
+    (2026-12-10 21:37 재시작에서 실제로 생김: 20:50 보고를 못 보고 21:44 확인 요망).
+    """
+    t = now.replace(second=0, microsecond=0)
+    stop = now - limit
+    while t - timedelta(minutes=1) > stop and is_watching(schedule, t - timedelta(minutes=1)):
+        t -= timedelta(minutes=1)
+    return t

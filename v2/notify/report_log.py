@@ -31,3 +31,7 @@ class ReportLog:
         이 제한은 부르는 쪽(RoomWatcher)이 지킨다.
         """
         return any(start <= t <= end for t in self._closures.get(room, []))
+
+    def closures(self, room: str, start: datetime, end: datetime) -> list[datetime]:
+        """start ≤ 게시 시각 ≤ end 인 폐쇄 보고 시각들 (양 끝 포함, 같은 "지금" 제한)."""
+        return sorted(t for t in self._closures.get(room, []) if start <= t <= end)

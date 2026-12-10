@@ -9,7 +9,7 @@
 
 10분 스냅샷 재생(occupancy_replay.py)과 같은 replay·가짜 누락 함수를 쓰고, 입력만 DB로 바꿨다.
 10초 간격이라 스냅샷 재생에서 못 재던 것을 여기서 잰다:
-- 기능 1 알림 시간: 마지막 검출 → "확인 요망" (목표 7분 안 95%)
+- 기능 1 알림 시간: 마지막 검출 → "확인 요망" (조명 꺼짐, 7분 안 95%) / "10분째 켜짐" (조명 켜짐, 11분 안)
 - 기능 3 알림 시간: 첫 검출 → "수업 외 이용 시작" (목표 2분 안)
 - 보고 지연 분포: 마지막 검출 → 폐쇄 보고 게시 (보고 인정 범위를 정할 근거, 기능정의서 "실측 후 조정")
 
@@ -40,6 +40,7 @@ from scripts.occupancy_replay import (
     watched_days, write_csv,
 )
 from storage import DB_PATH
+from stream.camera_info import load_camera_names
 
 LIVE_GAP = timedelta(minutes=2)       # 10초 간격에서 2분 넘게 끊기면 (PC 멈춤 등) 재시작으로 본다
 DELAY_LOOKBACK = timedelta(hours=6)   # 보고 지연을 잴 때 이보다 오래전 검출은 같은 이용으로 보지 않는다
@@ -139,8 +140,9 @@ def main() -> None:
 
     reports = load_reports(args.slack, args.room, args.start, args.end)
     closures = [r for r in reports if r.kind is ReportKind.CLOSED and in_segments(segments, r.posted_at)]
-    result = replay(segments, args.room, schedule, reports, settings)
-    misses = fake_misses(segments, args.room, schedule, closures, settings)
+    cameras = load_camera_names(args.room)   # 운영과 같이 5분 넘게 끊긴 카메라는 빼고 판정
+    result = replay(segments, args.room, schedule, reports, settings, cameras=cameras)
+    misses = fake_misses(segments, args.room, schedule, closures, settings, cameras=cameras)
     delays = report_delays(segments, closures)
 
     out = OUT_DIR / f"shadow_{args.room}_{args.start}_{args.end}"
@@ -177,8 +179,11 @@ def main() -> None:
         + " (진짜 누락 + 잘못된 알림, report_checks.csv에서 사람이 가름)",
         f"가짜 누락 탐지: {len(detected)}/{len(matched)}" + (f" = {len(detected) / len(matched):.1%}" if matched else "")
         + f" (목표 98%, 분모 50건 이상) · 점검 범위 밖 보고 {len(closures) - len(matched)}건",
-        "기능 1 알림 시간 (마지막 검출 → 미보고 알림, 7분 안): "
-        + within([m["지연분"] for m in detected if m["지연분"] is not None], 7),
+        # 목표를 조명으로 나눈다 (12-10 결정): 꺼짐은 확인 요망 7분 안, 켜짐은 "잠깐 자리 비움"을 기다리는 10분 + 여유 1분
+        "기능 1 알림 시간, 조명 꺼짐 (마지막 검출 → 확인 요망, 7분 안): "
+        + within([m["지연분"] for m in detected if m["지연분"] is not None and m["알림"] == AlertKind.REPORT_CHECK.value], 7),
+        "기능 1 알림 시간, 조명 켜짐 (마지막 검출 → 10분째 켜짐, 11분 안): "
+        + within([m["지연분"] for m in detected if m["지연분"] is not None and m["알림"] == AlertKind.LIGHT_ON_10MIN.value], 11),
         "기능 3 알림 시간 (첫 검출 → 수업 외 이용 시작, 2분 안): "
         + within(alert_delays(result.alerts, AlertKind.USAGE_START, "first_seen"), 2),
         "보고 지연 (마지막 검출 → 폐쇄 보고): "

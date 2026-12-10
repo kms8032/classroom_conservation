@@ -48,6 +48,7 @@ class Observation:
     at: datetime                 # 촬영 시각 (FrameBundle.captured_at)
     people: int                  # 확정 검출 인원 (CountResult.total)
     missing: tuple[str, ...] = ()   # 사진이 빠진 카메라
+    blind: tuple[str, ...] = ()     # 5분 넘게 끊겨 빼고 판정하는 카메라 (camera_health). 판정에는 안 쓰고 알림 문구에만 씀
 
     @property
     def is_complete(self) -> bool:
