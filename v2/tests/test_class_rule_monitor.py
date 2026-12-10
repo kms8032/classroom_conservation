@@ -13,3 +13,9 @@ def test_main_rule_overrides_timetable_both_ways():
 def test_unknown_monitor_falls_back_safely():
     assert rules(True, "UNKNOWN")["T±M"] is True       # 카메라가 빠지면 시간표를 따른다
     assert rules(False, "UNKNOWN")["T±M"] is False
+
+
+def test_front_zone_person_means_class():
+    assert rules(False, "DESKTOP", 1)["T±M+Z"] is True      # 시간표 밖이어도 교탁·복도에 사람 → 수업
+    assert rules(True, "OFF", 0)["T±M+Z"] is False          # 구역이 비어 있으면 T±M 그대로
+    assert "T±M+Z" not in rules(True, "OFF")                # 구역 정보가 없으면 만들지 않음
