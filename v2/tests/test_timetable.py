@@ -76,3 +76,15 @@ def test_exam_week_overrides_weekly():
     assert not tt.in_class(at(date(2026, 12, 7), "16:30"))        # 월요일 평소 수업(16:00~)은 없음
     assert tt.is_exam(date(2026, 12, 7)) and tt.is_exam(date(2026, 12, 12))
     assert not tt.is_exam(date(2026, 12, 5)) and not tt.is_exam(date(2026, 12, 13))
+
+
+def test_real_301_exceptions():
+    """공식 휴보강 일정·K-move 시간표에서 옮긴 날짜별 예외 (2026-2학기)."""
+    from presence.timetable import load_timetable
+    tt = load_timetable("301")
+    assert tt.classes_on(date(2026, 12, 1)) == tt.classes_on(date(2026, 11, 26))   # 보강 주간 12-01(화) ← 목요일 시간표
+    assert tt.classes_on(date(2026, 10, 29)) == []                                  # 휴강 (종합작품전)
+    assert tt.classes_on(date(2026, 11, 5)) == []                                   # 취업캠프
+    assert tt.in_class(at(date(2026, 11, 23), "14:30"))                             # K-move 표: AI Agent 구축 및 활용
+    assert tt.in_class(at(date(2026, 11, 20), "09:30"))                             # 금요일 K-move 1·2교시
+    assert not tt.is_uncertain(date(2026, 12, 1))
