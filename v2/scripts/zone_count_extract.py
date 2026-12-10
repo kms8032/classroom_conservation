@@ -32,18 +32,20 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="광각 교탁·복도 인원 뽑기")
     parser.add_argument("labels", nargs="+", type=Path)
     parser.add_argument("--room", default="301")
-    parser.add_argument("--all", action="store_true", help="빈 강의실·모름 사진도 센다 (기본: 수업·자습만)")
+    parser.add_argument("--states", nargs="+", default=["수업", "자습"],
+                        help="셀 정답 상태 (기본: 수업 자습). 파인튜닝 데이터의 unknown 예시용으로 모름도 셀 수 있다")
+    parser.add_argument("--out", type=Path, help="결과 CSV (기본: data/zones/zone_counts_<room>.csv)")
     args = parser.parse_args()
 
     zones = load_zones(args.room)[WIDE_CAMERA]
     rows = []
     for path in args.labels:
         with open(path, encoding="utf-8-sig") as f:
-            rows += [r for r in csv.DictReader(f) if args.all or r["상태"] in ("수업", "자습")]
+            rows += [r for r in csv.DictReader(f) if r["상태"] in args.states]
     detector = PersonDetector("yolo26x-pose.pt", imgsz=1280)
 
     OUT.mkdir(parents=True, exist_ok=True)
-    out = OUT / f"zone_counts_{args.room}.csv"
+    out = args.out or OUT / f"zone_counts_{args.room}.csv"
     start = time.perf_counter()
     with open(out, "w", newline="", encoding="utf-8") as f:
         writer = csv.writer(f)
