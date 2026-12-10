@@ -14,3 +14,8 @@ data/person/*.pkl
 
 # 조명 검토 CSV·HTML (check_light.py, scripts/light_review_pack.py). 사진 경로와 판정 기록이라 커밋하지 않는다
 data/light/
+
+# 정답 매기기 HTML (make_state_labels.py, scripts/screen_label_pack.py). 사진이 base64로 들어 있다
+data/labels/*.html
+# 화면 특징 캐시 (다시 만들 수 있음)
+data/screen/*.pkl
