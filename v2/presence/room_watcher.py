@@ -85,6 +85,7 @@ class RoomWatcher:
         self.watching = False
         self.session: UsageSession | None = None
         self.check: ExitCheck | None = None
+        self.checks: list[ExitCheck] = []   # 만든 점검 전부 (재생 시험에서 "어느 점검이 어느 보고를 받았나"를 보려고)
         self._watch_started_at: datetime | None = None
         self._start_pending = False   # 감시가 시작됐는데 재실 상태를 아직 모름 (재시작 직후)
 
@@ -143,8 +144,8 @@ class RoomWatcher:
                           {"start": self._watch_started_at})]
         # 비어 있음: 수업 후 아무도 쓰지 않은 강의실 → 감시 시작 ~ 시작 후 3분 안의 보고를 본다
         start = self._watch_started_at
-        self.check = ExitCheck(confirmed_at=now, last_seen=None, window_start=start,
-                               window_end=max(now, start) + self.settings.report_after, session=None)
+        self._start_check(ExitCheck(confirmed_at=now, last_seen=None, window_start=start,
+                                    window_end=max(now, start) + self.settings.report_after, session=None))
         return []
 
     def _on_entered(self, event: Entered, now: datetime) -> list[Alert]:
@@ -170,9 +171,13 @@ class RoomWatcher:
             start = self._watch_started_at or event.confirmed_at
         else:
             start = event.last_seen - s.report_before
-        self.check = ExitCheck(confirmed_at=event.confirmed_at, last_seen=event.last_seen,
-                               window_start=start, window_end=event.confirmed_at + s.report_after,
-                               session=session)
+        self._start_check(ExitCheck(confirmed_at=event.confirmed_at, last_seen=event.last_seen,
+                                    window_start=start, window_end=event.confirmed_at + s.report_after,
+                                    session=session))
+
+    def _start_check(self, check: ExitCheck) -> None:
+        self.check = check
+        self.checks.append(check)
 
     # ──────────────────────────────────────────────
     def _has_report(self, check: ExitCheck, now: datetime) -> bool:

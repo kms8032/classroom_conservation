@@ -25,6 +25,16 @@ EXIT_AFTER = timedelta(minutes=3)   # 기능정의서 기능 1: 3분 동안 미�
 ENTER_COUNT = 2                     # 연속 검출 횟수 (초기값)
 
 
+def people_present(detections_by_camera: dict, conf: float) -> int:
+    """기능 1·3용 사람 수: conf 이상 검출을 카메라 구분 없이 센다 (ROI를 보지 않음).
+
+    재실 인원(기능 4)은 좌석 ROI·구역 안만 세지만, 기능 1·3은 "강의실에 누가 있나"를 묻는다.
+    좌석 ROI 사이 틈에 선 사람도 있음으로 봐야 퇴실을 잘못 확정하지 않는다.
+    두 카메라에 같은 사람이 찍혀 2명이 돼도 "있음/없음" 판단에는 영향이 없다.
+    """
+    return sum(1 for dets in detections_by_camera.values() for d in dets if d.conf >= conf)
+
+
 class Occupancy(Enum):
     UNKNOWN = "알 수 없음"
     EMPTY = "비어 있음"
