@@ -101,6 +101,10 @@ header button, header select { font-size: 14px; padding: 4px 10px; }
 h2 { margin: 16px 16px 0; font-size: 16px; }
 #zoom { display: none; position: fixed; inset: 0; background: rgba(0,0,0,.9); z-index: 2; }
 #zoom img { max-width: 100%; max-height: 100%; margin: auto; display: block; }
+.card.cur { box-shadow: 0 0 0 4px #fff; }
+#zoominfo { position: fixed; left: 16px; bottom: 16px; font-size: 22px; background: rgba(0,0,0,.7); padding: 8px 14px; border-radius: 6px; }
+#keys { background: #2a2a2a; padding: 6px 16px; font-size: 13px; color: #ccc; }
+#keys kbd { background: #444; border-radius: 3px; padding: 1px 6px; color: #fff; }
 </style></head><body>
 <header>
   <b>__TITLE__</b>
@@ -112,8 +116,9 @@ h2 { margin: 16px 16px 0; font-size: 16px; }
   <button id="reset">처음 값으로 되돌리기</button>
   <span style="color:#aaa">테두리 = 지금 정답 (노랑 켜짐 · 파랑 꺼짐 · 빨강 모름) · 분홍 점선 = 판정과 다르게 고침 · 사진 클릭 = 크게 보기</span>
 </header>
+<div id="keys">키보드: <kbd>1</kbd> 켜짐 · <kbd>2</kbd> 꺼짐 · <kbd>3</kbd> 모름 (누르면 다음 장으로) · <kbd>→</kbd>/<kbd>Space</kbd> 다음 · <kbd>←</kbd> 이전 · <kbd>Enter</kbd> 크게 보기 켜기/끄기 (크게 본 채로 1·2·3 계속 가능) · <kbd>Esc</kbd> 닫기 · 흰 테두리 = 지금 고를 사진</div>
 <div id="list"></div>
-<div id="zoom"><img></div>
+<div id="zoom"><img><div id="zoominfo"></div></div>
 <script>
 const FIELDS = __FIELDS__, ROWS = __ROWS__, CSV_NAME = __CSV_NAME__, KEY = __STORE_KEY__;
 const saved = JSON.parse(localStorage.getItem(KEY) || "{}");   // 행 번호 → 고친 정답
@@ -125,6 +130,7 @@ function render() {
   const list = document.getElementById("list");
   list.innerHTML = "";
   let shown = 0, lastDate = null, grid = null;
+  cards = [];
   ROWS.forEach((r, i) => {
     const ir = r["적외선"] === "예";
     if ((f === "color" && ir) || (f === "ir" && !ir) || (f === "near" && !near(r)) ||
@@ -145,13 +151,59 @@ function render() {
         `<button class="${v === a ? "sel" : ""}" data-v="${v}">${v}</button>`).join("") + `</div>`;
     card.querySelectorAll("button").forEach(b => b.onclick = () => {
       saved[i] = b.dataset.v; localStorage.setItem(KEY, JSON.stringify(saved)); render1(card, i);
+      setCur(cards.findIndex(c => c.i === i), false);
     });
     const img = card.querySelector("img");
-    if (img) img.onclick = () => { const z = document.getElementById("zoom"); z.querySelector("img").src = img.src; z.style.display = "flex"; };
+    if (img) img.onclick = () => { setCur(cards.findIndex(c => c.i === i), false); showZoom(); };
     grid.appendChild(card);
+    cards.push({card, i});
   });
   updateCount(shown);
+  setCur(Math.min(cur, cards.length - 1), false);
 }
+
+// ── 키보드 검토 ──
+// e.code(키 위치)를 쓴다: 한글 입력 상태에서도 1·2·3·방향키가 같게 동작하게.
+let cards = [], cur = 0;
+const zoom = document.getElementById("zoom");
+function setCur(k, scroll = true) {
+  if (!cards.length || k < 0) return;
+  k = Math.max(0, Math.min(k, cards.length - 1));
+  cards[cur]?.card.classList.remove("cur");
+  cur = k;
+  const {card, i} = cards[cur];
+  card.classList.add("cur");
+  if (scroll) card.scrollIntoView({block: "center"});
+  if (zoom.style.display === "flex") showZoom();
+}
+function showZoom() {
+  const {card, i} = cards[cur];
+  const img = card.querySelector("img");
+  if (!img) return;
+  zoom.querySelector("img").src = img.src;
+  const r = ROWS[i];
+  document.getElementById("zoominfo").textContent =
+    `${cur + 1}/${cards.length} · ${r["날짜"]} ${r["시각"].slice(0,5)} · 지금 정답: ${answer(i)} (판정 ${r["판정"]})`;
+  zoom.style.display = "flex";
+}
+function choose(v) {
+  const {card, i} = cards[cur];
+  saved[i] = v; localStorage.setItem(KEY, JSON.stringify(saved)); render1(card, i);
+  setCur(cur + 1);
+}
+document.addEventListener("keydown", e => {
+  if (e.target.tagName === "SELECT" || e.metaKey || e.ctrlKey || e.altKey) return;
+  const act = {
+    Digit1: () => choose("켜짐"), Numpad1: () => choose("켜짐"),
+    Digit2: () => choose("꺼짐"), Numpad2: () => choose("꺼짐"),
+    Digit3: () => choose("모름"), Numpad3: () => choose("모름"),
+    ArrowRight: () => setCur(cur + 1), Space: () => setCur(cur + 1), ArrowDown: () => setCur(cur + 1),
+    ArrowLeft: () => setCur(cur - 1), ArrowUp: () => setCur(cur - 1),
+    Enter: () => zoom.style.display === "flex" ? (zoom.style.display = "none") : showZoom(),
+    Escape: () => zoom.style.display = "none",
+  }[e.code];
+  if (act) { e.preventDefault(); act(); }
+});
 
 function render1(card, i) {   // 버튼을 누른 카드만 다시 그린다 (전체를 다시 그리면 스크롤 위치가 바뀜)
   const a = answer(i);

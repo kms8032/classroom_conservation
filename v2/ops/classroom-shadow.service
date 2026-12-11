@@ -1,0 +1,36 @@
+# 그림자 운영을 SSH 연결과 상관없이 계속 돌리는 systemd 서비스 (이 PC = 3050, WSL2 Ubuntu, systemd=true)
+#
+# 왜 필요한가 (2026-12-10): setsid nohup으로 띄운 프로세스도 SSH 로그인 세션(cgroup) 안에 있어서,
+# VS Code SSH 연결이 끊기며 세션이 정리될 때 함께 종료됐다. 시스템 서비스는 로그인 세션 밖에서 돌고,
+# 죽으면 30초 뒤 다시 시작하며, WSL이 켜질 때 자동으로 시작한다.
+#
+# 설치 (sudo 필요, 한 번만):
+#   sudo cp ops/classroom-shadow.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now classroom-shadow
+# 상태·로그:   systemctl status classroom-shadow     /     tail -f data/shadow/run_shadow.log
+# 멈추기:      sudo systemctl stop classroom-shadow
+#
+# 경로는 지금 worktree 기준이다. 운영을 메인 폴더로 옮기면 WorkingDirectory와 로그 경로를 바꾼다.
+
+[Unit]
+Description=classroom_conservation 그림자 운영 (304·301호, 기록만)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=user
+WorkingDirectory=/home/user/classroom_conservation/.claude/worktrees/feat+occupancy-alert/v2
+Environment=HOME=/home/user
+ExecStart=/home/user/.local/bin/uv run python -u run_shadow.py --room 304 301
+# Ctrl+C와 같은 신호로 멈춰서 카메라 연결·DB를 정리하고 끝나게 한다
+KillSignal=SIGINT
+TimeoutStopSec=30
+Restart=always
+RestartSec=30
+StandardOutput=append:/home/user/classroom_conservation/.claude/worktrees/feat+occupancy-alert/v2/data/shadow/run_shadow.log
+StandardError=append:/home/user/classroom_conservation/.claude/worktrees/feat+occupancy-alert/v2/data/shadow/run_shadow.log
+
+[Install]
+WantedBy=multi-user.target
