@@ -3,7 +3,8 @@
 
 보여 주는 것
 - 서비스 상태 (systemd classroom-shadow)
-- 강의실별 마지막 판정 시각: 1분 넘게 지났으면 멈춘 것
+- 강의실별 상태: 기록 멈춤 / 카메라 전체 끊김 / 카메라 일부 빠짐 / 정상
+  (기록이 계속 쌓여도 카메라가 전부 끊겼으면 판정은 멈춘 것이다. 12-11 전부 끊긴 304·301호가 "정상"으로 보였던 일)
 - 최근 1시간 판정 수 (10초 간격이면 약 360번), 빠진 카메라가 있던 판정 비율
 - 지금 재실·조명·감시 상태, 오늘 알림 목록
 - 오늘 기록이 2분 넘게 끊긴 구간 (WSL 재시작·프로세스 재시작 등)
@@ -12,13 +13,16 @@
     uv run python -m ops.shadow_status
 """
 
+import json
 import sqlite3
 import subprocess
 from datetime import datetime, timedelta
 
 from storage import DB_PATH
+from stream.camera_info import load_camera_names
 
 GAP = timedelta(minutes=2)
+STALE = timedelta(minutes=1)   # 10초 간격이므로 1분 넘게 기록이 없으면 멈춘 것
 
 
 def parse(text: str) -> datetime:
@@ -35,6 +39,31 @@ def service_state() -> str:
     return f"{info.get('ActiveState')} (시작 {info.get('ActiveEnterTimestamp')}, 자동 재시작 {info.get('NRestarts')}번)"
 
 
+def room_state(late: timedelta, missing: list[str], total: int, all_down_since: str | None) -> str:
+    """마지막 판정 하나로 강의실 상태를 한 줄로 정한다. 심한 것부터 본다.
+
+    - 기록 멈춤: 프로세스가 죽었거나 막힘
+    - 카메라 전체 끊김: 기록은 쌓이지만 볼 카메라가 없어 판정은 멈춘 상태
+    - 일부 빠짐: 남은 카메라로 판정 중 (5분 넘으면 camera_health가 알림)
+    """
+    if late > STALE:
+        return f"⚠ {int(late.total_seconds() // 60)}분째 기록 없음"
+    if total and len(missing) >= total:
+        since = f" ({all_down_since[11:16]}부터)" if all_down_since else ""
+        return f"⚠ 카메라 전체 끊김{since} → 판정 멈춤"
+    if missing:
+        return f"△ 카메라 {len(missing)}/{total or '?'}대 빠짐 ({', '.join(missing)})"
+    return "정상"
+
+
+def all_down_since(conn: sqlite3.Connection, room: str, total: int) -> str | None:
+    """카메라가 전부 빠진 판정이 언제부터 이어졌는지 (마지막으로 한 대라도 보였던 판정의 다음 판정)."""
+    last_ok = conn.execute("SELECT MAX(at) FROM observations WHERE room = ? AND json_array_length(missing) < ?",
+                           (room, total)).fetchone()[0]
+    return conn.execute("SELECT MIN(at) FROM observations WHERE room = ? AND at > ?",
+                        (room, last_ok or "")).fetchone()[0]
+
+
 def main() -> None:
     now = datetime.now()
     today = f"{now:%Y-%m-%d} 00:00:00"
@@ -49,8 +78,13 @@ def main() -> None:
         n, incomplete = conn.execute("SELECT COUNT(*), SUM(missing != '[]') FROM observations WHERE room = ? AND at >= ?",
                                      (room, hour_ago)).fetchone()
         late = now - parse(last[0])
-        state = "정상" if late <= timedelta(minutes=1) else f"⚠ {int(late.total_seconds() // 60)}분째 기록 없음"
-        print(f"[{room}호] {state}")
+        missing = json.loads(last[5])
+        try:
+            total = len(load_camera_names(room))
+        except (OSError, KeyError, IndexError):
+            total = 0   # 설정을 못 읽으면 "전체 끊김"은 판단하지 않는다
+        since = all_down_since(conn, room, total) if total and len(missing) >= total else None
+        print(f"[{room}호] {room_state(late, missing, total, since)}")
         print(f"  마지막 판정 {last[0][11:]} · 사람 {last[1]}명 · 재실 {last[2]} · 조명 {last[3]} · 감시 {'중' if last[4] else '밖'}"
               f" · 빠진 카메라 {last[5]}")
         print(f"  최근 1시간 판정 {n}번 (10초 간격이면 약 360번) · 빠진 카메라가 있던 판정 {incomplete or 0}번")
