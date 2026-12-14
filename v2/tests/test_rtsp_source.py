@@ -78,3 +78,26 @@ def test_with_문으로_시작과_정리가_자동으로_됨():
 def test_manager만_넣고_camera_names를_빼면_오류():
     with pytest.raises(ValueError, match="camera_names"):
         RtspSource("301", manager=FakeManager({}))
+
+
+# ──────────────────────────────────────────────
+# IP 번호 → 10월 번호 (to_logical_cameras, 2026-12-11)
+# ──────────────────────────────────────────────
+def test_IP_번호를_10월_번호로_바꿈():
+    from datetime import date
+
+    from frames import CameraMapping
+    from frames.rtsp_source import to_logical_cameras
+    from stream.camera_info import CameraInfo
+
+    mapping = CameraMapping({"304": {"periods": [
+        {"from": None, "until": "2026-12-08", "folders": {"cam1": "CCTV 1", "cam2": "CCTV 2"}},
+        {"from": "2026-12-08", "until": None, "folders": {"cam2": "CCTV 1", "cam1": "CCTV 4"}},
+    ]}})
+    by_ip = [CameraInfo("304", "CCTV 1", "rtsp://ip1"), CameraInfo("304", "CCTV 2", "rtsp://ip2")]
+
+    after = {cam.name: cam.rtsp_url for cam in to_logical_cameras("304", by_ip, mapping, date(2026, 12, 11))}
+    assert after == {"CCTV 1": "rtsp://ip2", "CCTV 4": "rtsp://ip1"}   # 304호 12-08 이후 실제 대응
+
+    before = {cam.name: cam.rtsp_url for cam in to_logical_cameras("304", by_ip, mapping, date(2026, 10, 15))}
+    assert before == {"CCTV 1": "rtsp://ip1", "CCTV 2": "rtsp://ip2"}
