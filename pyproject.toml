@@ -24,4 +24,5 @@ dev = [
 ]
 finetune = [
     "bitsandbytes>=0.50.2 ; sys_platform == 'linux'",
+    "peft>=0.22.0",
 ]
