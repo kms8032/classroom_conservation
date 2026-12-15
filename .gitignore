@@ -16,3 +16,6 @@ __pycache__/
 
 # v2 측정 결과·정답 CSV는 저장소에 올린다 (사진·영상은 v2/.gitignore에서 막는다)
 !v2/data/
+
+# Claude Code 작업 폴더 (git worktree)
+.claude/worktrees/

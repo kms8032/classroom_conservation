@@ -52,7 +52,7 @@ INTERVAL_MIN = args.interval                     # 캡처 간격(분)
 SAVE_ROOT = os.path.join(ROOT_DIR, "data", ROOM) # 스크립트 위치 기준 경로
 JPEG_QUALITY = 95                                # 학습 데이터용이라 화질 높게
 RETRY = 3                                        # 연결 실패 시 재시도 횟수
-TIMEOUT_MS = 5000                                # 카메라 연결/읽기 타임아웃(5초)
+TIMEOUT_MS = 15000                                # 카메라 연결/읽기 타임아웃(15초)
 
 # 카메라 목록: {폴더 이름: RTSP 주소}
 # load_cameras가 JSON의 카메라마다 .env 값(ID·비밀번호·포트·IP)과 제조사별 경로를 합쳐 주소를 만든다.
@@ -88,7 +88,7 @@ def grab_frame(source):
         cap = open_camera(source)
         if cap.isOpened():
             # 첫 몇 프레임은 깨지거나 검게 나올 수 있어 버리고 읽기
-            for _ in range(5):
+            for _ in range(15):
                 cap.read()
             ok, frame = cap.read()
             cap.release()
