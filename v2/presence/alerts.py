@@ -34,6 +34,7 @@ class Alert:
     at: datetime                       # 알림을 낸 판정 시각 (촬영 시각 기준)
     message: str                       # 채널에 그대로 올릴 문장
     details: dict = field(default_factory=dict)   # 기록·분석용 (마지막 검출, 보고 인정 범위 등)
+    notify: bool = True                # False = 슬랙으로 보내지 않고 기록만 (다음 날 요약에 넣음, 조명 알림 상한 12-15 결정)
 
 
 def hm(t: datetime) -> str:

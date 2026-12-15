@@ -36,13 +36,13 @@ from presence.alerts import AlertKind
 from presence.room_watcher import WatchSettings
 from scripts.occupancy_detect import OUT_DIR
 from scripts.occupancy_replay import (
-    Tick, fake_misses, in_segments, load_reports, load_schedule, nearest_report, replay, split_segments,
+    Tick, fake_misses, in_segments, load_reports, load_schedule, nearest_report, replay,
     watched_days, write_csv,
 )
 from storage import DB_PATH
 from stream.camera_info import load_camera_names
 
-LIVE_GAP = timedelta(minutes=2)       # 10초 간격에서 2분 넘게 끊기면 (PC 멈춤 등) 재시작으로 본다
+LIVE_GAP = timedelta(minutes=2)       # 보고 지연을 잴 때 구간 끝 뒤로 봐주는 시간 (판정 간격 10초 + 여유)
 DELAY_LOOKBACK = timedelta(hours=6)   # 보고 지연을 잴 때 이보다 오래전 검출은 같은 이용으로 보지 않는다
 
 
@@ -60,7 +60,12 @@ def usable_runs(conn: sqlite3.Connection, room: str) -> list[int]:
 
 
 def load_segments(conn: sqlite3.Connection, room: str, runs: list[int], start: date, end: date) -> list[list[Tick]]:
-    """실행마다 따로, 실행 안에서도 LIVE_GAP보다 끊기면 나눈다 (끊긴 뒤에는 운영도 '알 수 없음'부터 시작)."""
+    """실행(run)마다 한 구간. 실행 안에서 기록이 끊겨도 나누지 않는다.
+
+    왜: 실시간 서비스는 PC가 몇 분 멈췄다 돌아와도 프로세스가 그대로라 RoomWatcher 상태를 유지한다.
+    예전에는 2분 넘게 끊기면 재시작으로 보고 새 RoomWatcher를 만들어, 운영에서는 나가지 않은
+    "감시 시작 점검 → 확인 요망"이 재생에서만 생겼다 (12-15 10:20~10:24 끊김 → 301호 10:34 가짜 알림).
+    진짜 재시작은 새 실행 번호가 생기므로 실행 경계만 재시작으로 보면 운영과 같아진다."""
     segments: list[list[Tick]] = []
     lo, hi = f"{start} 00:00:00", f"{end + timedelta(days=1)} 00:00:00"
     for run_id in runs:
@@ -69,7 +74,8 @@ def load_segments(conn: sqlite3.Connection, room: str, runs: list[int], start: d
             " WHERE run_id = ? AND room = ? AND at >= ? AND at < ? ORDER BY at",
             (run_id, room, lo, hi)).fetchall()
         ticks = [Tick(parse_ts(at), people, tuple(json.loads(missing)), LightStatus(light)) for at, people, missing, light in rows]
-        segments += split_segments(ticks, gap=LIVE_GAP)
+        if ticks:
+            segments.append(ticks)
     return segments
 
 
@@ -147,13 +153,15 @@ def main() -> None:
 
     out = OUT_DIR / f"shadow_{args.room}_{args.start}_{args.end}"
     out.mkdir(parents=True, exist_ok=True)
-    write_csv(out / "alerts.csv", [{"시각": a.at, "종류": a.kind.value, "문장": a.message} for a in result.alerts])
+    write_csv(out / "alerts.csv", [{"시각": a.at, "종류": a.kind.value, "슬랙": "보냄" if a.notify else "기록만", "문장": a.message}
+                                   for a in result.alerts])
     checks_rows = []
     for a in result.alerts:
         if a.kind is AlertKind.REPORT_CHECK:
             near, delta = nearest_report(reports, a.at)
             checks_rows.append({"알림시각": a.at, "마지막검출": a.details.get("last_seen"), "가장가까운폐쇄보고": near,
-                                "보고-알림(분)": delta, "사진": image_dir_near(conn, args.room, a.at),
+                                "보고-알림(분)": delta, "슬랙": "보냄" if a.notify else "기록만(조교 잠금)",
+                                "사진": image_dir_near(conn, args.room, a.at),
                                 "판정(사람)": "", "메모": ""})
     write_csv(out / "report_checks.csv", checks_rows)
     write_csv(out / "fake_miss.csv", misses)
@@ -166,7 +174,8 @@ def main() -> None:
     incomplete = sum(1 for s in segments for t in s if t.missing)
     days = watched_days(segments, schedule)
     kinds = Counter(a.kind.value for a in result.alerts)
-    n_check = kinds.get(AlertKind.REPORT_CHECK.value, 0)
+    n_check = sum(1 for a in result.alerts if a.kind is AlertKind.REPORT_CHECK and a.notify)   # 조교 잠금(기록만)은 뺀다
+    n_staff = sum(1 for a in result.alerts if a.kind is AlertKind.REPORT_CHECK and not a.notify)
     matched = [m for m in misses if m["점검있음"]]
     detected = [m for m in matched if m["탐지"]]
     gaps = [d["검출→보고(분)"] for d in delays if d["검출→보고(분)"] is not None]
@@ -175,8 +184,9 @@ def main() -> None:
         f"판정 {ticks}번, 구간 {len(segments)}개, 빠진 카메라가 있는 판정 {incomplete} ({incomplete / ticks:.1%}), 감시 시간 {days:.2f}일치",
         f"폐쇄 보고 {len(closures)}건 (기록이 있는 구간 안), 전체 보고 {len(reports)}건",
         "알림: " + (", ".join(f"{k} {v}" for k, v in sorted(kinds.items())) or "없음"),
+        f"슬랙으로 보낼 알림 {sum(a.notify for a in result.alerts)}건, 기록만 {sum(not a.notify for a in result.alerts)}건 (조명 알림 상한)",
         f"'문단속·보고 확인 요망' {n_check}건" + (f" = 주당 {n_check / days * 7:.1f}건" if days else "")
-        + " (진짜 누락 + 잘못된 알림, report_checks.csv에서 사람이 가름)",
+        + f" (진짜 누락 + 잘못된 알림, report_checks.csv에서 사람이 가름) · 조교 잠금으로 기록만 {n_staff}건",
         f"가짜 누락 탐지: {len(detected)}/{len(matched)}" + (f" = {len(detected) / len(matched):.1%}" if matched else "")
         + f" (목표 98%, 분모 50건 이상) · 점검 범위 밖 보고 {len(closures) - len(matched)}건",
         # 목표를 조명으로 나눈다 (12-10 결정): 꺼짐은 확인 요망 7분 안, 켜짐은 "잠깐 자리 비움"을 기다리는 10분 + 여유 1분

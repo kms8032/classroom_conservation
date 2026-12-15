@@ -86,7 +86,7 @@ class RoomRunner:
             reason = alerts[0].kind.value if alerts else presence_after.value
             image_dir = self._save_images(bundle, reason)
         for alert in alerts:
-            sent = self.sink.send(alert)
+            sent = self.sink.send(alert) if alert.notify else False   # 상한을 넘은 알림은 보내지 않고 기록만
             self.store.add_alert(self.run_id, alert, sent, image_dir)
         elapsed_ms = int((time.perf_counter() - started) * 1000)
         self.store.add_observation(self.run_id, self.room, now, people, list(bundle.missing), reading.status.value,
