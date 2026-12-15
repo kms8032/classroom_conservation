@@ -74,6 +74,7 @@ class UsageSession:
     start: datetime
     from_watch_start: bool          # 감시 시작 때 이미 사람이 있었음 ("수업 종료 기준")
     end: datetime | None = None     # 마지막 검출 시각
+    restarted: bool = False         # 재시작 때 이미 있던 이용 → start는 실제 시작이 아니라 감시 시작(추정)
 
 
 @dataclass
@@ -205,7 +206,7 @@ class RoomWatcher:
         self._start_pending = False
         if status is Occupancy.OCCUPIED:
             # 감시 시작 때 이미 사람이 있으면 그 시각을 이용 시작으로 본다 (기능 3 ③)
-            self.session = UsageSession(start=self._watch_started_at, from_watch_start=True)
+            self.session = UsageSession(start=self._watch_started_at, from_watch_start=True, restarted=self._restarted)
             restart_note = " (시스템 재시작 후 확인)" if self._restarted else ""
             return [Alert(AlertKind.USAGE_ONGOING, self.room, now,
                           f"{self.room}호 이용 중, 수업 종료 기준 {hm(self._watch_started_at)}{restart_note}",
@@ -338,7 +339,9 @@ class RoomWatcher:
         if not force and now < check.window_end:
             return []
         check.usage_end_sent = True
-        reported = "있음" if self._has_report(check, now) else "없음"
+        has_report = self._has_report(check, now)
+        reported = "있음" if has_report else "없음"
         return [Alert(AlertKind.USAGE_END, self.room, now,
                       f"{self.room}호 이용 종료 {hm(session.end)}, {duration_text(session.end - session.start)}, 폐쇄 보고 {reported}",
-                      {"start": session.start, "end": session.end, "from_watch_start": session.from_watch_start})]
+                      {"start": session.start, "end": session.end, "from_watch_start": session.from_watch_start,
+                       "reported": has_report, "restarted": session.restarted})]   # 다음 날 요약(기능 8)이 문장을 다시 읽지 않게
