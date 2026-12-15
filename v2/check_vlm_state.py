@@ -21,6 +21,13 @@
         v2에서 모니터가 너무 작게 보여 UNKNOWN이 18/57장 나왔기 때문. 인원은 이 띠로 셀 수 없어서 --only-people 과 함께 쓴다
     v4  v3와 같은 사진(모니터 띠)·같은 선택지·같은 규칙. 답변 양식만 바꿨다
         2B 모델이 v3 양식 {"front_monitor": "CONTENT" | "DESKTOP" | ...}을 그대로 베껴 써서 JSON 실패(Qwen3.5-2B 42/57)가 났기 때문
+    v5  하이브리드 2단계 (2026-12-10). 사진 전체 + 힌트 두 개(시간표상 수업 시간인지, 모니터 규칙 결과)를 주고 결론(수업/자습)을 묻는다
+        "수업 중" = 지금 강의를 하고 있는 순간 (기능정의서 기능 7). 시간표는 대개 맞지만 취소·늦은 시작·연장이 있어
+        사진에서 강사가 앞에 있는지, 여러 명이 같은 곳을 보는지로 판단하게 한다. --room, --monitor-csv 가 필요하다
+
+v5 실행 예 (정답 여러 날):
+    uv run python check_vlm_state.py --labels data/labels/state_301_2026-11-*.csv data/labels/state_301_2026-12-01.csv \
+        --model Qwen/Qwen3.5-4B --quant 4bit --only-people --prompt v5 --monitor-csv data/screen/monitor_pred_301.csv
 
 결과:
     data/vlm/<모델>_<정밀도>_<장비>_<프롬프트>.csv   사진마다 정답, 예측, 모델 원문, 걸린 시간
@@ -114,7 +121,32 @@ If even one monitor shows CONTENT, choose CONTENT.
 Reply with one JSON object and nothing else.
 Replace <CODE> with exactly one of the four codes above. Do not list several codes.
 {"front_monitor": "<CODE>"}"""
-PROMPTS = {"v1": PROMPT_V1, "v2": PROMPT_V2, "v3": PROMPT_V3, "v4": PROMPT_V4}
+
+# v5: 하이브리드. 시간표·모니터 힌트를 주되 "사진이 우선"이라고 알린다.
+# 힌트만 따라 말하면 시간표 규칙(91.4%)과 같은 결과가 나오므로, 채점에서 "시간표와 실제가 다른 사진"을 따로 본다
+# "설명하지 말라"를 넣은 이유: 처음 문장에서는 4B가 근거를 길게 쓰다 64토큰에서 잘려 JSON 실패 5/5가 났다
+PROMPT_V5 = """This is a photo from a wide-angle CCTV camera at the back of a university computer lab.
+The instructor teaches from the front of the room. Monitors mounted above the students' heads mirror the instructor's screen.
+
+Decide whether a lesson is being taught RIGHT NOW:
+- CLASS: an instructor is teaching now. Typical signs: a person standing or sitting at the front facing the students,
+  many students facing the same direction (the front or the raised monitors), or an instructor walking around helping students.
+- SELF_STUDY: people are present but each is doing their own work, chatting, or waiting. No one is teaching.
+- UNKNOWN: you cannot decide from this photo.
+
+Hints (usually right, but NOT always):
+- Timetable: {schedule}
+- Raised monitors (automatic detector): {monitor}
+Classes are sometimes cancelled, start late, or run over time, and monitors are often left on after class.
+When the photo clearly shows otherwise, trust the photo over the hints.
+
+Do not explain your reasoning. Your whole reply must be this one line of JSON,
+with <CODE> replaced by exactly one of CLASS, SELF_STUDY, UNKNOWN:
+{{"state": "<CODE>"}}"""
+PROMPTS = {"v1": PROMPT_V1, "v2": PROMPT_V2, "v3": PROMPT_V3, "v4": PROMPT_V4, "v5": PROMPT_V5}
+HINT_VERSIONS = {"v5"}   # 시간표·모니터 힌트를 넣는 버전 (--room, --monitor-csv 필요)
+MONITOR_HINT = {"OFF": "all turned off", "DESKTOP": "showing a computer desktop (not lecture material)",
+                "CONTENT": "showing lecture material", "UNKNOWN": "unknown"}
 
 # v3·v4에서 잘라낼 범위 (301호 광각 CCTV 5 원본 3632x1632 기준). 미러링 모니터 8대가 모두 이 띠 안에 있다.
 # 2026-12-03 눈금 사진(grid_cam5.jpg)으로 정함. 카메라가 움직이면 다시 정해야 한다
@@ -209,7 +241,7 @@ def parse_answer(text: str, version: str) -> tuple[str | None, int | None, str |
     people = data.get("people")
     people = people if isinstance(people, int) else None
 
-    if version == "v1":
+    if version in ("v1", "v5"):
         return CODE_TO_STATE.get(str(data.get("state", "")).upper()), people, None
 
     monitor = str(data.get("front_monitor", "")).upper()
@@ -254,6 +286,17 @@ def report(rows: list[dict]) -> None:
         wrong = Counter(r["예측"] or "JSON 실패" for r in group if r["예측"] != state)
         print(f"  {state:<6} {ok}/{len(group)}  " + ", ".join(f"→{k} {v}" for k, v in wrong.items()))
 
+    if any(r.get("시간표") for r in rows):
+        # 하이브리드가 시간표에 보탠 것: 시간표와 실제가 다른 사진을 몇 장 고쳤고, 맞던 사진을 몇 장 망쳤나
+        tt_pred = lambda r: "수업" if r["시간표"] == "수업 시간" else "자습"
+        disagree = [r for r in scored if tt_pred(r) != r["정답"]]
+        agree = [r for r in scored if tt_pred(r) == r["정답"]]
+        fixed = sum(r["예측"] == r["정답"] for r in disagree)
+        broken = sum(r["예측"] != r["정답"] for r in agree)
+        print(f"\n시간표와 실제가 다른 사진: {fixed}/{len(disagree)} 맞힘 · 시간표가 맞던 사진 {len(agree)}장 중 {broken}장 망침")
+        follow = sum(r["예측"] == tt_pred(r) for r in scored)
+        print(f"시간표 힌트와 같은 답: {follow}/{len(scored)} ({follow / len(scored) * 100:.1f}%)")
+
     parsed = sum(r["예측"] is not None for r in rows)
     print(f"\nJSON 준수율: {parsed / len(rows) * 100:.1f}% ({parsed}/{len(rows)})")
     print(f"평균 시간: {sum(r['초'] for r in rows) / len(rows):.2f}초/장")
@@ -275,7 +318,7 @@ def report(rows: list[dict]) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="범용 VLM 강의실 상태 판정 정확도")
-    parser.add_argument("--labels", required=True, help="make_state_labels.py 로 만든 정답 CSV")
+    parser.add_argument("--labels", required=True, nargs="+", help="make_state_labels.py 로 만든 정답 CSV (여러 날 가능)")
     parser.add_argument("--model", required=True, help="Hugging Face 모델 ID (예: Qwen/Qwen3.5-2B)")
     parser.add_argument("--quant", choices=["none", "8bit", "4bit"], default="none")
     parser.add_argument("--limit", type=int, help="앞에서부터 이 장수만 (처음 돌려볼 때 확인용)")
@@ -283,11 +326,26 @@ def main() -> None:
                         help="정답이 수업·자습인 사진만 (사람 있음/없음은 YOLO가 맡기 때문)")
     parser.add_argument("--prompt", choices=list(PROMPTS), default="v1",   # PROMPTS에 추가하면 자동으로 선택지에 들어간다
                         help="v1: 결론을 묻기, v2: 모니터·인원만 묻고 규칙으로 판단, v3: 모니터 띠만 잘라서 묻기, "
-                             "v4: v3와 같고 답변 양식만 바꿈")
+                             "v4: v3와 같고 답변 양식만 바꿈, v5: 시간표·모니터 힌트 + 사진 전체로 결론")
+    parser.add_argument("--room", default="301", help="v5: 시간표 config/timetable_<room>.json")
+    parser.add_argument("--monitor-csv", help="v5: 모니터 규칙 결과 CSV (날짜,시각,모니터)")
     args = parser.parse_args()
 
-    with open(args.labels, encoding="utf-8-sig") as f:
-        labels = [r for r in csv.DictReader(f) if r["상태"]]
+    labels = []
+    for path in args.labels:
+        with open(path, encoding="utf-8-sig") as f:
+            labels += [r for r in csv.DictReader(f) if r["상태"]]
+    hints = args.prompt in HINT_VERSIONS
+    if hints:
+        from datetime import datetime
+        from presence.timetable import load_timetable
+        if not args.monitor_csv:
+            raise SystemExit(f"{args.prompt}는 모니터 힌트가 필요합니다: --monitor-csv")
+        timetable = load_timetable(args.room)
+        with open(args.monitor_csv, encoding="utf-8-sig") as f:
+            monitor_of = {f"{r['날짜']} {r['시각']}": r["모니터"] for r in csv.DictReader(f)}
+        # 시험 기간은 기능 7 평가에서 뺀다 (기능정의서 기능 7 ⑥)
+        labels = [r for r in labels if not timetable.is_exam(datetime.fromisoformat(r["날짜"]).date())]
     if args.prompt in CROP_VERSIONS and not args.only_people:
         raise SystemExit(f"{args.prompt}는 모니터 띠만 보여줘서 사람 수를 알 수 없습니다. --only-people 과 함께 실행하세요.")
     if args.only_people:
@@ -309,11 +367,19 @@ def main() -> None:
     rows = []
     for i, label in enumerate(labels, start=1):
         image = load_image(label["파일"], args.prompt)
+        prompt, schedule, monitor_hint = PROMPTS[args.prompt], "", ""
+        if hints:
+            at = datetime.fromisoformat(f"{label['날짜']} {label['시각']}")
+            schedule = "수업 시간" if timetable.in_class(at) else "수업 없음"
+            monitor_hint = monitor_of[f"{label['날짜']} {label['시각']}"]
+            prompt = prompt.format(
+                schedule="a class is scheduled now" if schedule == "수업 시간" else "no class is scheduled now",
+                monitor=MONITOR_HINT[monitor_hint])
         start = time.perf_counter()
-        text = ask(processor, model, image, PROMPTS[args.prompt])
+        text = ask(processor, model, image, prompt)
         seconds = time.perf_counter() - start
         state, people, monitor = parse_answer(text, args.prompt)
-        rows.append({"시각": label["시각"], "정답": label["상태"], "예측": state, "모니터": monitor, "모델인원": people,
+        rows.append({"날짜": label.get("날짜", ""), "시간표": schedule, "모니터힌트": monitor_hint, "시각": label["시각"], "정답": label["상태"], "예측": state, "모니터": monitor, "모델인원": people,
                      "정답인원": label.get("인원", ""), "원문": text, "초": round(seconds, 2), "파일": label["파일"]})
         mark = "" if state == label["상태"] or label["상태"] == "모름" else "  ✗"
         seen = f" (모니터 {monitor})" if monitor else ""
@@ -325,7 +391,9 @@ def main() -> None:
 
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     precision = args.quant if args.quant != "none" else "bf16"
-    out = OUT_DIR / f"{args.model.replace('/', '_')}_{precision}_{device}_{args.prompt}.csv"
+    days = sorted({r["날짜"] for r in rows if r["날짜"]})
+    span = f"_{days[0]}_{days[-1]}" if len(days) > 1 else ""   # 여러 날이면 이름에 기간을 붙여 12-01만 잰 예전 결과와 섞이지 않게
+    out = OUT_DIR / f"{args.model.replace('/', '_')}_{precision}_{device}_{args.prompt}{span}.csv"
     with open(out, "w", newline="", encoding="utf-8-sig") as f:
         writer = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
         writer.writeheader()
