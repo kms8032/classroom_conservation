@@ -172,7 +172,8 @@ def fake_misses(segments, room, schedule, closures: list[SlackReport], settings:
             removed = replay(segments, room, schedule, others, settings, cameras=cameras)
             check = covering_check(removed.checks, report.posted_at)
             hit = [a for a in removed.alerts
-                   if a.kind in MISS_ALERTS and check is not None and a.details.get("window") == (check.window_start, check.window_end)]
+                   if a.kind in MISS_ALERTS and a.notify   # 기록만 한 알림(조교 잠금)은 관리자에게 안 가므로 탐지가 아니다
+                   and check is not None and a.details.get("window") == (check.window_start, check.window_end)]
             row["탐지"] = bool(hit)
             if hit:
                 row["알림"], row["알림시각"] = hit[0].kind.value, hit[0].at
@@ -268,13 +269,15 @@ def main() -> None:
 
     out = OUT_DIR / f"replay_{args.room}_{args.cameras}_{args.presence}"
     out.mkdir(parents=True, exist_ok=True)
-    write_csv(out / "alerts.csv", [{"시각": a.at, "종류": a.kind.value, "문장": a.message} for a in result.alerts])
+    write_csv(out / "alerts.csv", [{"시각": a.at, "종류": a.kind.value, "슬랙": "보냄" if a.notify else "기록만", "문장": a.message}
+                                   for a in result.alerts])
     checks_rows = []
     for a in result.alerts:
         if a.kind is AlertKind.REPORT_CHECK:
             near, delta = nearest_report(reports, a.at)
             checks_rows.append({"알림시각": a.at, "마지막검출": a.details.get("last_seen"), "가장가까운폐쇄보고": near,
-                                "보고-알림(분)": delta, "판정(사람)": "", "메모": ""})
+                                "보고-알림(분)": delta, "슬랙": "보냄" if a.notify else "기록만(조교 잠금)",
+                                "판정(사람)": "", "메모": ""})
     write_csv(out / "report_checks.csv", checks_rows)
     write_csv(out / "fake_miss.csv", misses)
     write_csv(out / "usage.csv", [{"시각": a.at, "종류": a.kind.value, "문장": a.message} for a in result.alerts
@@ -283,6 +286,7 @@ def main() -> None:
     # ── 요약 ──
     days = watched_days(segments, schedule)
     kinds = Counter(a.kind.value for a in result.alerts)
+    n_check = sum(1 for a in result.alerts if a.kind is AlertKind.REPORT_CHECK and a.notify)   # 조교 잠금(기록만)은 뺀다
     matched = [m for m in misses if m["점검있음"]]
     detected = [m for m in matched if m["탐지"]]
     delays = [m["지연분"] for m in detected if m["지연분"] is not None]
@@ -291,8 +295,8 @@ def main() -> None:
         f"묶음 {len(ticks)}개, 끊김으로 나눈 구간 {len(segments)}개, 감시 시간 사진 {days:.1f}일치",
         f"폐쇄 보고 {len(closures)}건 (사진이 있는 구간 안), 전체 보고 {len(reports)}건",
         "알림: " + ", ".join(f"{k} {v}" for k, v in sorted(kinds.items())),
-        f"'문단속·보고 확인 요망' {kinds.get(AlertKind.REPORT_CHECK.value, 0)}건 = 주당 "
-        f"{kinds.get(AlertKind.REPORT_CHECK.value, 0) / days * 7:.1f}건 (진짜 누락 + 잘못된 알림, report_checks.csv에서 사람이 가름)" if days else "감시 시간 사진 없음",
+        f"'문단속·보고 확인 요망'(슬랙) {n_check}건 = 주당 "
+        f"{n_check / days * 7:.1f}건 (진짜 누락 + 잘못된 알림, report_checks.csv에서 사람이 가름)" if days else "감시 시간 사진 없음",
         f"가짜 누락 탐지: {len(detected)}/{len(matched)}"
         + (f" = {len(detected) / len(matched):.1%}" if matched else "")
         + f" (목표 98%, 분모 = 점검이 받아 준 보고) · 점검 범위 밖 보고 {len(closures) - len(matched)}건",

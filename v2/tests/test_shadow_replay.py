@@ -68,10 +68,28 @@ def test_report_delay_is_measured_from_last_detection():
     assert rows[0]["검출→보고(분)"] == 12.2
 
 
-def test_gap_in_a_run_restarts_the_watcher():
+def test_gap_in_a_run_keeps_the_watcher():
+    """실행 안에서 끊겨도(PC 멈춤) 운영 프로세스는 그대로이므로 한 구간으로 본다."""
     store, _, new = make_db()
     fill(store, new, DAY.replace(hour=21, minute=30), DAY.replace(hour=21, minute=31), lambda t: 0)   # 10분 끊긴 뒤
     segments = load_segments(store.conn, "304", [new], date(2026, 12, 10), date(2026, 12, 10))
+    assert len(segments) == 1
+
+
+def test_gap_in_a_run_does_not_add_watch_start_check():
+    """끊김 뒤에 감시 시작 점검이 다시 돌면 운영에 없던 확인 요망이 생긴다 (12-15 301호 10:34)."""
+    store, _, new = make_db()
+    fill(store, new, DAY.replace(hour=21, minute=30), DAY.replace(hour=21, minute=50), lambda t: 0)
+    segments = load_segments(store.conn, "304", [new], date(2026, 12, 10), date(2026, 12, 10))
+    result = replay(segments, "304", FakeTimetable(), [])            # 보고 없음 → 21:00 퇴실에 대한 확인 요망 1건만
+    assert len([a for a in result.alerts if a.kind is AlertKind.REPORT_CHECK]) == 1
+
+
+def test_new_run_is_a_restart():
+    store, _, new = make_db()
+    again = store.start_run("304", DAY, "shadow", {"interval": 10, "max_age": 10}, None)
+    fill(store, again, DAY.replace(hour=21, minute=30), DAY.replace(hour=21, minute=31), lambda t: 0)
+    segments = load_segments(store.conn, "304", [new, again], date(2026, 12, 10), date(2026, 12, 10))
     assert len(segments) == 2
 
 

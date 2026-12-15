@@ -97,6 +97,26 @@ def test_light_on_without_report_waits_ten_minutes_then_repeats():
     assert not sim.of(AlertKind.REPORT_CHECK)    # 켜짐 + 보고 없음은 "잠깐 자리 비움" → 조명 알림으로만
 
 
+def test_light_alerts_go_to_slack_only_five_times_then_record_only():
+    """12-15 결정: 조명 알림은 점검 하나에서 슬랙 최대 5번(첫 알림 포함), 나머지는 기록만 (다음 날 요약용)."""
+    sim = used_until_2000(light_after=ON, until="21:00")
+    light = [a for a in sim.alerts if a.kind in (AlertKind.LIGHT_ON_10MIN, AlertKind.LIGHT_REPEAT)]
+    assert [a.at for a in light if a.notify] == [hm("20:10"), hm("20:15"), hm("20:20"), hm("20:25"), hm("20:30")]
+    quiet = [a for a in light if not a.notify]
+    assert quiet and quiet[0].at == hm("20:35") and quiet[-1].at == hm("21:00")   # 반복은 계속 만들어 기록에 남긴다
+    assert [a.details["light_alert_no"] for a in light] == list(range(1, len(light) + 1))
+    assert all(a.notify for a in sim.alerts if a.kind not in (AlertKind.LIGHT_ON_10MIN, AlertKind.LIGHT_REPEAT))
+
+
+def test_light_alert_count_starts_again_after_someone_comes_back():
+    """사람이 다시 들어왔다 나가면 새 점검 → 다시 5번까지 보낸다 (다른 사건이므로)."""
+    sim = used_until_2000(light_after=ON, until="20:50")
+    sim.run("20:51", "20:55", people=1, light=ON)
+    sim.run("20:56", "21:40", people=0, light=ON)
+    second = [a for a in sim.alerts if a.at > hm("20:55") and a.kind in (AlertKind.LIGHT_ON_10MIN, AlertKind.LIGHT_REPEAT)]
+    assert second and second[0].notify and second[0].details["light_alert_no"] == 1
+
+
 def test_light_on_with_report_alerts_immediately():
     sim = used_until_2000(reports=["19:58"], light_after=ON, until="20:09")
     light = [(t, k) for t, k in sim.kinds() if k in (AlertKind.LIGHT_ON, AlertKind.LIGHT_REPEAT)]
@@ -214,3 +234,90 @@ def test_watch_ends_at_morning_open_without_alerts():
     before = len(sim.alerts)
     sim.run("08:30", "09:30", people=0, light=ON, day=nxt)      # 개방 뒤에는 감시 밖
     assert len(sim.alerts) == before
+
+
+# ──────────────────────────────────────────────
+# 아무도 쓰지 않은 강의실: 17시 전 조교 잠금 (2026-12-15 사용자: 조교는 슬랙 보고 안 함)
+# ──────────────────────────────────────────────
+class EarlyTimetable:
+    """16:05부터 감시 (마지막 수업 15:50 + 정리 15분)."""
+
+    def is_monitoring(self, now: datetime) -> bool:
+        return now.time() >= time(16, 5)
+
+
+class AllDayTimetable:
+    """수업 없는 날(주말·방학): 하루 전체 감시."""
+
+    def is_monitoring(self, now: datetime) -> bool:
+        return True
+
+
+def unused_room(schedule, start: datetime, end: datetime, light: LightStatus = OFF) -> list:
+    watcher = RoomWatcher("301", schedule, ReportLog([]), WatchSettings(enter_count=1))
+    alerts, t = [], start
+    while t <= end:
+        alerts += watcher.update(Observation(t, 0, ()), light)
+        t += timedelta(minutes=1)
+    return alerts
+
+
+def test_unused_room_before_17_is_staff_lock_and_not_sent():
+    alerts = unused_room(EarlyTimetable(), hm("15:50"), hm("16:30"))
+    checks = [a for a in alerts if a.kind is AlertKind.REPORT_CHECK]
+    assert len(checks) == 1 and not checks[0].notify and "조교 잠금" in checks[0].message
+
+
+def test_unused_room_after_17_still_asks_key_holder():
+    alerts = unused_room(FakeTimetable(), hm("17:50"), hm("18:30"))      # 18:05 감시 시작
+    checks = [a for a in alerts if a.kind is AlertKind.REPORT_CHECK]
+    assert len(checks) == 1 and checks[0].notify and "확인 요망" in checks[0].message
+
+
+def test_unused_room_light_on_is_still_sent():
+    """빈 강의실 조명은 조교 잠금이어도 알린다 (기기 미종료는 따로 알려야 함)."""
+    alerts = unused_room(EarlyTimetable(), hm("15:50"), hm("16:30"), light=ON)
+    assert [a for a in alerts if a.kind is AlertKind.LIGHT_ON_10MIN and a.notify]
+
+
+def test_restart_on_no_class_day_finds_real_start_beyond_24_hours():
+    """방학 중 재시작: 이어진 감시가 7일 넘으면 아무도 열지 않은 것 → 보내지 않음 (12-14 23:17 301호 같은 경우)."""
+    alerts = unused_room(AllDayTimetable(), hm("23:00"), hm("23:20"))
+    checks = [a for a in alerts if a.kind is AlertKind.REPORT_CHECK]
+    assert len(checks) == 1 and not checks[0].notify
+
+
+def test_restart_does_not_let_a_report_from_days_ago_cover_today():
+    """재시작 뒤 보고 인정은 24시간까지. 3일 전 보고가 오늘 못 본 이용의 누락을 덮으면 안 된다 (12-14 304호)."""
+    friday = datetime(2026, 12, 4)
+
+    class Weekend:
+        def is_monitoring(self, now: datetime) -> bool:
+            return now >= friday.replace(hour=18, minute=5)
+
+    log = ReportLog([SlackReport("301", ReportKind.CLOSED, friday.replace(hour=21), "")])
+    watcher = RoomWatcher("301", Weekend(), log, WatchSettings(enter_count=1))
+    monday_night = datetime(2026, 12, 7, 0, 30)          # 금 18:05부터 이어진 감시, 3일 뒤 재시작
+    alerts = []
+    for i in range(20):
+        alerts += watcher.update(Observation(monday_night + timedelta(minutes=i), 0, ()), OFF)
+    checks = [a for a in alerts if a.kind is AlertKind.REPORT_CHECK]
+    assert len(checks) == 1 and checks[0].notify
+
+
+def test_restart_before_17_watch_still_asks_because_use_may_have_been_missed():
+    """재시작이면 그 사이 이용을 못 봤을 수 있다 → 17시 전 감시라도 조교 잠금으로 숨기지 않는다 (12-14 304호)."""
+    alerts = unused_room(EarlyTimetable(), hm("21:00"), hm("21:20"))     # 16:05부터 감시 중 21:00에 시작(재시작)
+    checks = [a for a in alerts if a.kind is AlertKind.REPORT_CHECK]
+    assert len(checks) == 1 and checks[0].notify
+
+
+def test_restart_flag_does_not_carry_over_to_next_day():
+    """감시 중간에 시작해도, 다음 날 정상 감시 시작은 재시작이 아니다 → 17시 전이면 조교 잠금 (10-27 301호)."""
+    watcher = RoomWatcher("301", EarlyTimetable(), ReportLog([]), WatchSettings(enter_count=1))
+    alerts, t = [], hm("21:00")                         # 16:05부터 감시 중에 시작 = 재시작
+    while t <= hm("16:30", DAY + timedelta(days=1)):
+        alerts += watcher.update(Observation(t, 0, ()), OFF)
+        t += timedelta(minutes=1)
+    next_day = [a for a in alerts if a.kind is AlertKind.REPORT_CHECK and a.at.date() > DAY.date()]
+    assert len(next_day) == 1 and not next_day[0].notify

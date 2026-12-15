@@ -185,6 +185,7 @@ classroom_conservation/
 │   ├── light/      # 기능 2
 │   ├── presence/   # 기능 1·3
 │   ├── notify/     # 슬랙 보고 분류, 알림 전송
+│   ├── summary/    # 기능 8 다음 날 이용 요약 (기록만 읽음)
 │   ├── config/     # 고정 설정 JSON (커밋함)
 │   ├── data/       # SQLite (커밋 안 함)
 │   └── tests/      # pytest (v2 폴더에서 `python -m pytest`)

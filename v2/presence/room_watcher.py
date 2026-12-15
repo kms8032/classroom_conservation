@@ -39,13 +39,16 @@ ExitCheck 판정 표 (기능정의서 기능 1 판정 흐름 2):
 """
 
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 
 from light.light_status import LightStatus
 from notify.report_log import ReportLog
 from presence.alerts import Alert, AlertKind, duration_text, hm
 from presence.presence_tracker import Entered, Exited, Observation, Occupancy, PresenceTracker
 from presence.watch_window import Schedule, is_watching, watch_started
+
+
+WATCH_LOOKBACK = timedelta(days=7)   # 재시작 때 "긴 방학이라 아무도 안 열었나"를 판단하려고 감시 시작을 찾는 한도
 
 
 @dataclass(frozen=True)
@@ -58,6 +61,8 @@ class WatchSettings:
     report_after: timedelta = timedelta(minutes=3)      # 보고 인정 끝: 확정 후 3분
     light_wait: timedelta = timedelta(minutes=10)       # 켜짐 + 보고 없음 → 비어 있은 지 10분째 알림 (마지막 검출 기준, 12-10 결정)
     light_repeat: timedelta = timedelta(minutes=5)      # 조명 반복 간격
+    light_notify_max: int = 5                           # 점검 하나에서 슬랙으로 보낼 조명 알림 수 (첫 알림 포함, 12-15 사용자 결정)
+    staff_lock_until: time = time(17, 0)                # 이 시각 전에 감시가 시작된 빈 강의실은 조교가 잠근다 (슬랙 보고 없음, 12-15)
     occupied_grace: timedelta = timedelta(minutes=3)    # 보고 후 이만큼은 사람이 찍혀도 정상 (문 앞에서 보고)
     occupied_lookback: timedelta = timedelta(minutes=10)  # 이보다 오래된 보고는 "보고 후 사람 있음"에 쓰지 않음
 
@@ -69,6 +74,7 @@ class UsageSession:
     start: datetime
     from_watch_start: bool          # 감시 시작 때 이미 사람이 있었음 ("수업 종료 기준")
     end: datetime | None = None     # 마지막 검출 시각
+    restarted: bool = False         # 재시작 때 이미 있던 이용 → start는 실제 시작이 아니라 감시 시작(추정)
 
 
 @dataclass
@@ -83,7 +89,9 @@ class ExitCheck:
     report_alert_sent: bool = False
     usage_end_sent: bool = False
     light_alert_at: datetime | None = None   # 마지막 조명 알림 시각 (반복 계산)
+    light_alert_count: int = 0               # 이 점검에서 낸 조명 알림 수 (상한 계산)
     closed_late: bool = False                # 늦은 보고로 알림을 멈춤
+    staff_lock: bool = False                 # 조교가 잠그는 빈 강의실 → 보고가 없어도 확인 요망을 슬랙으로 보내지 않음
     sent: list[AlertKind] = field(default_factory=list)
 
 
@@ -143,6 +151,9 @@ class RoomWatcher:
             if first and is_watching(self.schedule, now - timedelta(minutes=1)):
                 # 감시 시간 중간에 시작됨 = 재시작. 실제 감시 시작 시각부터의 보고를 인정한다
                 self._restarted = True
+                # 보고 인정은 24시간까지만 거슬러 간다. 더 넓히면(12-15에 7일로 시험) 며칠 전 보고가 재시작 뒤 점검을
+                # 받아 줘서, 그 사이 못 본 이용의 누락을 숨긴다 (12-14 304호: 12-11 보고가 12-14 이용을 덮음).
+                # 대가: 금요일 밤 보고 → 일요일 재시작이면 잘못된 확인 요망이 나갈 수 있다 (재시작은 드물어 허용)
                 self._watch_started_at = watch_started(self.schedule, now)
             self._start_pending = True
             if isinstance(event, Exited) and event.last_seen is not None:
@@ -186,6 +197,7 @@ class RoomWatcher:
         self.session = None
         self.check = None
         self._start_pending = False
+        self._restarted = False   # 재시작은 그 감시 기간에만 해당. 안 끄면 다음 날 정상 감시 시작도 재시작으로 보였다 (12-15 발견)
 
     def _on_watch_start(self, now: datetime) -> list[Alert]:
         status = self.presence.status
@@ -194,7 +206,7 @@ class RoomWatcher:
         self._start_pending = False
         if status is Occupancy.OCCUPIED:
             # 감시 시작 때 이미 사람이 있으면 그 시각을 이용 시작으로 본다 (기능 3 ③)
-            self.session = UsageSession(start=self._watch_started_at, from_watch_start=True)
+            self.session = UsageSession(start=self._watch_started_at, from_watch_start=True, restarted=self._restarted)
             restart_note = " (시스템 재시작 후 확인)" if self._restarted else ""
             return [Alert(AlertKind.USAGE_ONGOING, self.room, now,
                           f"{self.room}호 이용 중, 수업 종료 기준 {hm(self._watch_started_at)}{restart_note}",
@@ -202,8 +214,24 @@ class RoomWatcher:
         # 비어 있음: 수업 후 아무도 쓰지 않은 강의실 → 감시 시작 ~ 시작 후 3분 안의 보고를 본다
         start = self._watch_started_at
         self._start_check(ExitCheck(confirmed_at=now, last_seen=None, window_start=start,
-                                    window_end=max(now, start) + self.settings.report_after, session=None))
+                                    window_end=max(now, start) + self.settings.report_after, session=None,
+                                    staff_lock=self._staff_locks(now)))
         return []
+
+    def _staff_locks(self, now: datetime) -> bool:
+        """아무도 쓰지 않은 강의실을 조교가 잠그는 경우인가 (2026-12-15 사용자: 17시 전 조교, 이후 키지기. 조교는 슬랙 보고 안 함).
+
+        감시가 17시 전에 시작됐고 그때부터 비어 있는 것을 직접 봤으면 조교가 잠글 수 있던 시간이 있었다 → 보고가 없는 것이 정상.
+        수업이 없는 날(주말·방학)은 00:00부터 감시라 여기에 들고, 그날은 아무도 열지 않았으니 보고가 없는 것이 맞다.
+        재시작이면 그 사이를 보지 못했으므로 적용하지 않는다 (긴 방학 예외).
+        """
+        if self._restarted:
+            # 재시작이면 감시 시작부터 지금까지 사람이 있었는지 모른다 (12-14 304호: 카메라가 끊긴 동안 누가 쓰고 21:03에 닫음).
+            # "아무도 안 씀"이라고 단정하면 진짜 누락을 숨기므로 확인 요망을 보낸다.
+            # 예외: 7일 넘게 이어진 감시(긴 방학) — 그동안 아무도 열지 않은 강의실이라 보고할 사람이 없다
+            real_start = watch_started(self.schedule, now, limit=WATCH_LOOKBACK)
+            return now - real_start >= WATCH_LOOKBACK - timedelta(minutes=1)
+        return self._watch_started_at.time() < self.settings.staff_lock_until
 
     def _on_entered(self, event: Entered, now: datetime) -> list[Alert]:
         alerts: list[Alert] = []
@@ -274,20 +302,34 @@ class RoomWatcher:
             check.light_alert_at = None   # 꺼짐/알 수 없음 → 반복 멈춤
             if window_over and not reported and not check.report_alert_sent:
                 check.report_alert_sent = True
-                alerts.append(self._alert(check, AlertKind.REPORT_CHECK, now,
-                                          f"{self.room}호 비어 있음 ({empty_text}), 폐쇄 보고 없음 → 문단속·보고 확인 요망"))
+                if check.staff_lock:
+                    alerts.append(self._alert(check, AlertKind.REPORT_CHECK, now,
+                                              f"{self.room}호 비어 있음 ({empty_text}), 아무도 쓰지 않음 → 조교 잠금 (기록만)",
+                                              notify=False))
+                else:
+                    alerts.append(self._alert(check, AlertKind.REPORT_CHECK, now,
+                                              f"{self.room}호 비어 있음 ({empty_text}), 폐쇄 보고 없음 → 문단속·보고 확인 요망"))
 
         if window_over:
             alerts += self._usage_end(check, now)
         return alerts
 
-    def _alert(self, check: ExitCheck, kind: AlertKind, now: datetime, message: str) -> Alert:
+    def _alert(self, check: ExitCheck, kind: AlertKind, now: datetime, message: str, notify: bool = True) -> Alert:
+        details = {"last_seen": check.last_seen, "confirmed_at": check.confirmed_at,
+                   "window": (check.window_start, check.window_end)}
+        if not notify:
+            details["notify"] = False
         if kind in (AlertKind.LIGHT_ON, AlertKind.LIGHT_ON_10MIN, AlertKind.LIGHT_REPEAT):
+            # 상한: 밤새 켜져 있으면 5분마다 하룻밤 80건이 넘는다 (12-11 304호). 앞의 몇 건만 슬랙으로 보내고
+            # 나머지는 알림을 계속 만들되 기록만 한다 → 다음 날 요약이 "몇 시까지 켜져 있었는지"를 기록에서 읽는다.
+            # 반복을 아예 멈추지 않는 이유: 언제 꺼졌는지(=언제까지 켜져 있었는지)도 기록에 남아야 하기 때문
             check.light_alert_at = now
+            check.light_alert_count += 1
+            notify = check.light_alert_count <= self.settings.light_notify_max
+            details["light_alert_no"] = check.light_alert_count
+            details["notify"] = notify      # DB의 sent는 그림자 운영에서 늘 0이라, 상한 여부는 여기서 읽는다
         check.sent.append(kind)
-        return Alert(kind, self.room, now, message,
-                     {"last_seen": check.last_seen, "confirmed_at": check.confirmed_at,
-                      "window": (check.window_start, check.window_end)})
+        return Alert(kind, self.room, now, message, details, notify)
 
     def _usage_end(self, check: ExitCheck, now: datetime, force: bool = False) -> list[Alert]:
         """이용 종료 알림은 보고 인정 범위가 끝난 뒤(보고 여부를 알 때) 한 번. force면 범위 중간이라도 지금까지로 낸다."""
@@ -297,7 +339,9 @@ class RoomWatcher:
         if not force and now < check.window_end:
             return []
         check.usage_end_sent = True
-        reported = "있음" if self._has_report(check, now) else "없음"
+        has_report = self._has_report(check, now)
+        reported = "있음" if has_report else "없음"
         return [Alert(AlertKind.USAGE_END, self.room, now,
                       f"{self.room}호 이용 종료 {hm(session.end)}, {duration_text(session.end - session.start)}, 폐쇄 보고 {reported}",
-                      {"start": session.start, "end": session.end, "from_watch_start": session.from_watch_start})]
+                      {"start": session.start, "end": session.end, "from_watch_start": session.from_watch_start,
+                       "reported": has_report, "restarted": session.restarted})]   # 다음 날 요약(기능 8)이 문장을 다시 읽지 않게
