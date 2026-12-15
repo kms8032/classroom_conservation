@@ -199,11 +199,12 @@ def test_같은_상태가_계속되면_변화_없음():
 # ──────────────────────────────────────────────
 def test_301호_설정을_읽음():
     config = load_light_config("301")
-    assert [r.camera for r in config.rules] == ["CCTV 4", "CCTV 1"]
+    # 2026-12-11: 판정용 CCTV 4 → CCTV 1, 예비 CCTV 3 (CCTV 4는 복도 불빛에 꺼짐을 켜짐으로 틀림)
+    assert [r.camera for r in config.rules] == ["CCTV 1", "CCTV 3"]
     # 2026-12-09 확정: 두 카메라 모두 dark_pct (작을수록 켜짐)
     assert [r.metric for r in config.rules] == ["dark_pct", "dark_pct"]
     assert [r.on_when for r in config.rules] == ["below", "below"]
-    assert config.rules[0].threshold == 34.93
+    assert config.rules[0].threshold == 31.68
 
 
 def test_잘못된_설정은_한_번에_알려줌():
@@ -235,3 +236,76 @@ def test_on_when_오타는_오류():
 def test_light_항목이_없으면_오류():
     with pytest.raises(ValueError, match='"light"'):
         parse_light_config({"classrooms": [{}]})
+
+
+# ──────────────────────────────────────────────
+# 적외선 확인 카메라 (infrared_check, 2026-12-11)
+# ──────────────────────────────────────────────
+CONFIG_IR_CHECK = LightConfig(
+    rules=[LightCameraRule(camera="CCTV 1", metric="bright_pct", threshold=13.4)],
+    confirm_count=2,
+    infrared_check=["CCTV 1", "CCTV 2"],
+)
+
+
+def test_판정용은_컬러라도_확인_카메라가_적외선이면_꺼짐():
+    # 304호 12-11 새벽: 판정 카메라가 바깥 불빛으로 컬러·밝게 남아도, 다른 카메라가 적외선이면 불은 꺼진 것
+    r = judge_light(bundle({"CCTV 1": color_image(0.5), "CCTV 2": infrared_image()}), CONFIG_IR_CHECK)
+    assert r.status is LightStatus.OFF
+    assert r.camera == "CCTV 2" and r.infrared and r.used_backup
+
+
+def test_확인_카메라가_모두_컬러면_판정용_기준값으로():
+    r = judge_light(bundle({"CCTV 1": color_image(0.5), "CCTV 2": color_image(0.5)}), CONFIG_IR_CHECK)
+    assert r.status is LightStatus.ON
+    assert r.camera == "CCTV 1" and r.value is not None
+
+
+def test_확인_카메라가_빠져도_남은_카메라로():
+    r = judge_light(bundle({"CCTV 1": color_image(0.5)}), CONFIG_IR_CHECK)
+    assert r.status is LightStatus.ON
+
+
+def test_infrared_check_설정을_읽음():
+    config = load_light_config("304")
+    assert config.infrared_check == ["CCTV 1", "CCTV 2"]
+
+
+def test_infrared_check가_목록이_아니면_오류():
+    raw = {"classrooms": [{"light": {"infrared_check": "CCTV 1", "cameras": [
+        {"name": "CCTV 1", "metric": "dark_pct", "on_when": "below", "threshold": 30}]}}]}
+    with pytest.raises(ValueError, match="infrared_check"):
+        parse_light_config(raw)
+
+
+# ──────────────────────────────────────────────
+# 오래 이어진 "알 수 없음" (unknown_after, 2026-12-11)
+# ──────────────────────────────────────────────
+def test_알_수_없음이_오래_가면_확정도_알_수_없음():
+    tracker = LightTracker("304", confirm_count=1, unknown_after=timedelta(minutes=5))
+    tracker.update(reading(LightStatus.ON, 0))
+    assert tracker.update(reading(LightStatus.UNKNOWN, 1)) is None
+    assert tracker.update(reading(LightStatus.UNKNOWN, 5)) is None    # 4분째: 아직 유지
+    change = tracker.update(reading(LightStatus.UNKNOWN, 6))          # 5분째
+    assert change is not None and change.after is LightStatus.UNKNOWN
+    assert tracker.status is LightStatus.UNKNOWN
+
+
+def test_알_수_없음_뒤에는_처음부터_다시_셈():
+    tracker = LightTracker("304", confirm_count=2, unknown_after=timedelta(minutes=5))
+    tracker.update(reading(LightStatus.ON, 0))
+    tracker.update(reading(LightStatus.ON, 1))
+    tracker.update(reading(LightStatus.UNKNOWN, 2))
+    tracker.update(reading(LightStatus.UNKNOWN, 8))
+    assert tracker.update(reading(LightStatus.ON, 9)) is None          # 한 번으로는 확정 안 함
+    assert tracker.update(reading(LightStatus.ON, 10)).after is LightStatus.ON
+
+
+def test_짧은_끊김은_unknown_after가_있어도_유지():
+    tracker = LightTracker("304", confirm_count=1, unknown_after=timedelta(minutes=5))
+    tracker.update(reading(LightStatus.ON, 0))
+    tracker.update(reading(LightStatus.UNKNOWN, 1))
+    tracker.update(reading(LightStatus.ON, 2))
+    tracker.update(reading(LightStatus.UNKNOWN, 3))
+    tracker.update(reading(LightStatus.UNKNOWN, 7))   # 끊김이 다시 시작된 지 4분
+    assert tracker.status is LightStatus.ON

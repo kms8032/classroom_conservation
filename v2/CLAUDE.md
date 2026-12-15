@@ -206,6 +206,7 @@ classroom_conservation/
 - PTZ 역할
 
 ## 변경 이력
+- 2026-12-11: 301호 조명 판정용 카메라를 CCTV 4 → CCTV 1(예비 CCTV 1 → CCTV 3)로 변경. CCTV 4는 켜짐/꺼짐 dark_pct가 겹치고 복도 불빛에 꺼짐을 켜짐으로 틀림(12-11 밤, 사용자 현장 확인). CCTV 1은 751장 하루 빼고 검증 99.9%, 켜짐/꺼짐 간격 +9.5 (feat/occupancy-alert)
 - 2026-12-09: 301호 조명 지표를 bright_pct에서 dark_pct(판정용·예비 모두, 작을수록 켜짐)로 변경. 10월 기준값이 12월에 84%로 떨어졌고, 12-05 이후 수집이 끊겨 10월+12월 751장 하루 빼고 검증으로 정함 (feat/light)
 - 2026-12-02: PyTorch 인덱스 지정 대신 PyPI 기본 빌드(CUDA 13.2) + `torch>=2.15,<2.16` 범위 고정으로 변경 (측정 결과 3050·5060 모두 동작)
 - 2026-11-30: 패키지 관리를 requirements.txt에서 uv(pyproject.toml + uv.lock)로 변경

@@ -2,6 +2,8 @@
 카메라 묶음(FrameBundle) 한 개 → 조명 판정 한 번.
 
 판정 순서 (기능정의서 기능 2 ③):
+  0. 설정에 infrared_check가 있으면, 그 카메라 중 한 대라도 적외선이면 → 꺼짐 확정
+     (판정용 카메라가 복도 불빛 때문에 적외선으로 넘어가지 않는 경우 대비, 304호 2026-12-11)
   1. 판정용 카메라가 묶음에 없으면 예비 카메라로 넘어간다
   2. 그 카메라가 적외선(흑백) 모드면 → 꺼짐 확정
      (적외선은 카메라가 "어둡다"고 판단해야 켜지므로, 조명이 켜진 강의실에서는 켜지지 않는다)
@@ -61,6 +63,10 @@ def is_on_side(value: float, rule: LightCameraRule) -> bool:
 
 def judge_light(bundle: FrameBundle, config: LightConfig) -> LightReading:
     """묶음 한 개로 조명을 한 번 판정한다."""
+    infrared = infrared_reading(bundle, config)
+    if infrared is not None:
+        return infrared
+
     for index, rule in enumerate(config.rules):
         frame = bundle.frames.get(rule.camera)
         if frame is None:
@@ -89,3 +95,25 @@ def judge_light(bundle: FrameBundle, config: LightConfig) -> LightReading:
         )
 
     return LightReading(room=bundle.room, captured_at=bundle.captured_at, status=LightStatus.UNKNOWN)
+
+
+def infrared_reading(bundle: FrameBundle, config: LightConfig) -> LightReading | None:
+    """infrared_check 카메라 중 적외선인 첫 카메라로 "꺼짐" 판정을 만든다. 없으면 None (다음 단계로).
+
+    판정용 카메라도 이 목록에 있으면 같은 사진을 두 번 재게 되지만, 10초 간격 판정에서는 무시할 만하다.
+    """
+    for camera in config.infrared_check:
+        frame = bundle.frames.get(camera)
+        if frame is None:
+            continue
+        if measure(frame.image).is_infrared:
+            return LightReading(
+                room=bundle.room,
+                captured_at=bundle.captured_at,
+                status=LightStatus.OFF,
+                camera=camera,
+                used_backup=bool(config.rules) and camera != config.rules[0].camera,
+                infrared=True,
+                source=str(frame.path) if frame.path is not None else frame.source,
+            )
+    return None

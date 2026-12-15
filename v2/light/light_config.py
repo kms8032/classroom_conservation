@@ -3,6 +3,7 @@
 
     "light": {
       "confirm_count": 2,
+      "infrared_check": ["CCTV 1", "CCTV 2"],     ← 선택. 이 중 한 대라도 적외선이면 꺼짐
       "cameras": [
         {"name": "CCTV 4", "metric": "dark_pct", "on_when": "below", "threshold": 34.93, "basis": "..."},   ← 판정용
         {"name": "CCTV 1", "metric": "dark_pct", "on_when": "below", "threshold": 31.68, "basis": "..."}    ← 예비
@@ -18,6 +19,11 @@ on_when은 지표가 어느 쪽일 때 켜짐인지다.
 cameras는 순서가 곧 우선순위다. 앞 카메라가 빠지면 다음 카메라로 판단한다.
 카메라마다 지표와 기준값이 따로인 이유: 카메라 위치에 따라 창문·복도 불빛이 보이는 정도가 달라서,
 실험에서 카메라마다 잘 맞는 지표가 달랐기 때문이다.
+
+infrared_check(선택)는 "적외선 여부만 보는" 카메라 목록이다. 판정용 카메라 하나만 보면, 그 카메라가
+복도·창문 불빛 때문에 적외선으로 넘어가지 않을 때 꺼짐을 놓친다 (304호 2026-12-11 새벽).
+조명이 켜져 있으면 어느 카메라도 적외선이 되지 않으므로(304호 켜짐 252장 모두 컬러), 여러 대 중
+한 대라도 적외선이면 꺼짐으로 보는 것은 "켜짐을 꺼짐으로 틀리는" 위험을 거의 늘리지 않는다.
 """
 
 import json
@@ -47,6 +53,7 @@ class LightCameraRule:
 class LightConfig:
     rules: list[LightCameraRule]   # 우선순위 순서 (첫 번째가 판정용 카메라)
     confirm_count: int = 2         # 같은 결과가 몇 번 연속으로 나와야 상태를 바꾸나
+    infrared_check: list[str] = field(default_factory=list)   # 한 대라도 적외선이면 꺼짐 (비면 판정 카메라만 봄)
 
 
 def parse_light_config(config: dict) -> LightConfig:
@@ -83,9 +90,14 @@ def parse_light_config(config: dict) -> LightConfig:
     if confirm_count < 1:
         problems.append("confirm_count는 1 이상이어야 합니다")
 
+    infrared_check = light.get("infrared_check", [])
+    if not isinstance(infrared_check, list) or not all(isinstance(name, str) for name in infrared_check):
+        problems.append('"infrared_check"는 카메라 이름 목록이어야 합니다 (예: ["CCTV 1", "CCTV 2"])')
+        infrared_check = []
+
     if problems:
         raise ValueError("조명 설정에 문제가 있습니다:\n" + "\n".join(problems))
-    return LightConfig(rules=rules, confirm_count=confirm_count)
+    return LightConfig(rules=rules, confirm_count=confirm_count, infrared_check=list(infrared_check))
 
 
 def load_light_config(room: str) -> LightConfig:

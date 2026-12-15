@@ -13,6 +13,7 @@
 
 기록: data/classroom.db (runs / observations / state_changes / alerts), 알림·재실 변화 순간 사진 data/shadow/
 둘 다 커밋하지 않는다 (학생이 찍힌 사진과 DB, CLAUDE.md 데이터 규칙).
+데이터 수집: 5분마다 원본 사진을 DATA_ROOT에도 저장한다 (--save-every, 0이면 끔. ops/snapshot_saver.py).
 
 실행 (v2 폴더에서, Ctrl+C로 종료):
     uv run python run_shadow.py --room 304
@@ -37,8 +38,10 @@ from light import load_light_config  # noqa: E402
 from notify import ReportLog  # noqa: E402
 from notify.alert_sink import RecordOnlySink  # noqa: E402
 from ops.room_runner import RoomRunner  # noqa: E402
+from ops.snapshot_saver import SnapshotSaver  # noqa: E402
 from presence.room_watcher import RoomWatcher, WatchSettings  # noqa: E402
 from scripts.person_count_eval import CHOSEN, WIDE_METHODS, room_cameras  # noqa: E402
+from scripts.data_root import resolve_data_root  # noqa: E402
 from storage import RecordStore  # noqa: E402
 from stream.camera_info import load_cameras  # noqa: E402
 
@@ -99,6 +102,8 @@ def main() -> None:
     parser.add_argument("--imgsz", type=int, default=1280)
     parser.add_argument("--max-age", type=float, default=None, help="프레임 유효 시간(초), 기본 = 판정 간격")
     parser.add_argument("--no-images", action="store_true", help="알림·재실 변화 순간 사진을 저장하지 않음")
+    parser.add_argument("--save-every", type=int, default=5,
+                        help="데이터 수집용 원본 사진을 DATA_ROOT에 저장하는 간격(분), 0이면 저장 안 함")
     args = parser.parse_args()
 
     # 강의실 여러 개를 한 프로세스에서 돈다: YOLO 모델을 한 번만 올려 메모리를 아낀다.
@@ -108,6 +113,13 @@ def main() -> None:
     sizes = {args.imgsz, WIDE_METHODS[CHOSEN[1]][1]}
     detectors = {size: PersonDetector(MODEL, imgsz=size) for size in sizes}
     runners = [make_runner(room, args, store, settings, detectors) for room in args.room]
+
+    # 데이터 수집: 판정에 쓴 화면을 그대로 저장한다 (카메라에 추가로 접속하지 않음, ops/snapshot_saver.py)
+    savers = {}
+    if args.save_every:
+        root = resolve_data_root(None)
+        savers = {room: SnapshotSaver(room, root, args.save_every) for room in args.room}
+        print(f"사진 저장: {root}, {args.save_every}분 간격", flush=True)
 
     stop = False
 
@@ -134,6 +146,8 @@ def main() -> None:
             for runner, source in zip(runners, sources):
                 bundle = source.read()
                 runner.step(bundle)
+                if runner.room in savers:
+                    savers[runner.room].step(bundle)
                 if count % STATUS_EVERY == 0:
                     w = runner.watcher
                     print(f"{bundle.captured_at:%m-%d %H:%M:%S} {runner.room}호 재실 {w.presence.status.value}"

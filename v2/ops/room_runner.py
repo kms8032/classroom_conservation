@@ -14,6 +14,7 @@
 
 import time
 from collections.abc import Callable
+from datetime import timedelta
 from pathlib import Path
 
 import cv2
@@ -28,6 +29,7 @@ from presence.watch_window import is_watching
 from storage import RecordStore
 
 SHADOW_DIR = Path(__file__).resolve().parent.parent / "data" / "shadow"
+LIGHT_UNKNOWN_AFTER = timedelta(minutes=5)   # 카메라 끊김 알림(camera_health)과 같은 5분
 SAVE_WIDTH = 960   # 확인용 사진은 줄여서 저장 (판정에는 원본을 씀)
 
 Detect = Callable[[str, object], list]   # (카메라, BGR 사진) → [Detection]
@@ -44,7 +46,9 @@ class RoomRunner:
         self.run_id = run_id
         self.sink = sink
         self.light_config = light_config   # None이면 조명 기준값이 없는 강의실 (304호, 2026-12-10) → 항상 "알 수 없음"
-        self.light = LightTracker(room, confirm_count=light_config.confirm_count if light_config else 2)
+        # 조명 판정이 5분 넘게 안 되면(카메라 전부 끊김) "알 수 없음" → 조명 반복 알림이 멈춘다 (2026-12-11)
+        self.light = LightTracker(room, confirm_count=light_config.confirm_count if light_config else 2,
+                                  unknown_after=LIGHT_UNKNOWN_AFTER)
         self.conf = conf
         self.save_images = save_images
         self.image_dir = image_dir
