@@ -17,11 +17,15 @@
   test로 고르지 않는다 (시험 데이터로 튜닝하지 않기 위해)
 
 바꿔 볼 값: --lr (1e-4 → 5e-5 / 2e-4), --r (16 → 8 / 32), --epochs
+- 첫 학습 r16_lr1e-4 (lr 1e-4, r 16, 2에폭): 학습 손실은 0에 가까워졌지만 val은 학습 전 80.1%보다 낮아짐(과적합) →
+  두 번째는 약하게: --lr 5e-5 --epochs 1 --r 8 --alpha 16 --eval-every 25 (alpha/r = 2로 같게)
 
 실행 (저장소 루트에서):
     uv run --group finetune python -m finetune.class_state.train --run r16_lr1e-4
+    uv run --group finetune python -m finetune.class_state.train --run r8_lr5e-5_ep1 --lr 5e-5 --epochs 1 --r 8 --alpha 16 --eval-every 25
     uv run --group finetune python -m finetune.class_state.train --run smoke --limit 16 --eval-every 1 --val-limit 4   (빠른 확인)
 결과 (커밋 안 함, 어댑터가 크다): finetune/runs/<run>/{best/, step_<n>/, log.json}
+  best/ = 학습한 체크포인트(step ≥ 1) 중 val 균형 정확도가 가장 높은 것. 학습 전 점수는 log.json의 before_training
 """
 
 import argparse
@@ -151,10 +155,17 @@ def main() -> None:
         result["step"] = step
         log["val"].append(result)
         print(f"\n  [val step {step}] 균형 {result['balanced']:.1%} 수업 {result['수업']} 자습 {result['자습']} JSON {result['json']}")
-        if result["balanced"] > best:   # 같으면 먼저 나온(덜 학습한) 쪽을 둔다
+        if step > 0:
+            # 갱신마다 어댑터를 남긴다. 첫 학습(r16_lr1e-4)은 best만 저장했는데 best가 학습 전(step 0)이라
+            # 학습한 어댑터가 하나도 남지 않았다 (branch_notes 2026-12-16)
+            model.save_pretrained(out / f"step_{step}")
+        # step 0(학습 전, LoRA가 0인 상태)은 비교 기준으로 기록만 하고 best 후보에서 뺀다 — best는 늘 학습한 어댑터
+        if step > 0 and result["balanced"] > best:   # 같으면 먼저 나온(덜 학습한) 쪽을 둔다
             best = result["balanced"]
             model.save_pretrained(out / "best")
             log["best"] = result
+        if step == 0:
+            log["before_training"] = result
         (out / "log.json").write_text(json.dumps(log, ensure_ascii=False, indent=2), encoding="utf-8")
 
     model.train()
@@ -185,7 +196,8 @@ def main() -> None:
     log["minutes"] = round((time.perf_counter() - start) / 60, 1)
     log["max_gpu_gb"] = round(torch.cuda.max_memory_allocated() / 1024**3, 2)
     (out / "log.json").write_text(json.dumps(log, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"\n끝: {log['minutes']}분, 최대 GPU {log['max_gpu_gb']}GB, best val 균형 {best:.1%} → {out / 'best'}")
+    print(f"\n끝: {log['minutes']}분, 최대 GPU {log['max_gpu_gb']}GB, 학습 전 val 균형 {log['before_training']['balanced']:.1%}, "
+          f"best val 균형 {best:.1%} (step {log['best']['step']}) → {out / 'best'}")
 
 
 if __name__ == "__main__":
