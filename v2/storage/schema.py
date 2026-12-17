@@ -31,7 +31,9 @@ CREATE TABLE IF NOT EXISTS observations (
     light       TEXT NOT NULL,          -- 확정 조명 상태
     presence    TEXT NOT NULL,          -- 확정 재실 상태
     watching    INTEGER NOT NULL,       -- 감시 시간이었나 (0/1)
-    elapsed_ms  INTEGER                 -- 이 판정에 걸린 시간 (5060 "1분 주기" 조건 확인용)
+    elapsed_ms  INTEGER,                -- 이 판정에 걸린 시간 (5060 "1분 주기" 조건 확인용)
+    headcount   INTEGER,                -- 재실 인원(기능 4): 좌석 ROI 안 + 교탁·복도. 계산 못 했으면 NULL
+    headcount_detail TEXT               -- JSON: 좌석 인원, 구역별 인원, 찬 좌석 (인원 오판 확인용)
 );
 CREATE INDEX IF NOT EXISTS idx_observations_room_at ON observations(room, at);
 
@@ -57,3 +59,9 @@ CREATE TABLE IF NOT EXISTS alerts (
     image_dir   TEXT                    -- 알림 순간 사진을 저장한 폴더 (확인용, 사진 자체는 DB에 넣지 않음)
 );
 """
+
+# 이미 만들어진 DB에 나중에 추가한 칸. CREATE TABLE IF NOT EXISTS는 있는 표를 고치지 않으므로
+# 없는 칸만 ALTER TABLE로 더한다 (기존 기록은 NULL로 남는다, 지우지 않음)
+ADDED_COLUMNS = {
+    "observations": [("headcount", "INTEGER"), ("headcount_detail", "TEXT")],   # 2026-12-17 기능 4 연결
+}

@@ -39,7 +39,10 @@ from notify import ReportLog  # noqa: E402
 from notify.alert_sink import RecordOnlySink  # noqa: E402
 from ops.room_runner import RoomRunner  # noqa: E402
 from ops.snapshot_saver import SnapshotSaver  # noqa: E402
+from presence.person_count import count_people  # noqa: E402
 from presence.room_watcher import RoomWatcher, WatchSettings  # noqa: E402
+from presence.zone_loader import load_zones  # noqa: E402
+from seat.seat_roi_loader import load_seat_image_sizes, load_seat_rois  # noqa: E402
 from scripts.person_count_eval import CHOSEN, WIDE_METHODS, room_cameras  # noqa: E402
 from scripts.data_root import resolve_data_root  # noqa: E402
 from storage import RecordStore  # noqa: E402
@@ -78,6 +81,7 @@ def make_runner(room: str, args, store: RecordStore, settings: WatchSettings, de
     run_id = store.start_run(room, datetime.now(), "shadow",
                              {"interval": args.interval, "max_age": args.max_age or args.interval, "conf": args.conf,
                               "imgsz": args.imgsz, "model": MODEL, "wide": CHOSEN[1], "rooms": args.room,
+                              "headcount": {"conf": CHOSEN[2], "anchor": CHOSEN[3]},
                               "watch": settings.__dict__}, git_commit())
     # 광각(301호 CCTV 5)은 재실 인원에서 고른 방식(3분할)으로 검출한다 → 재생 시험(occupancy_detect)과 같은 조건
     _, wide_camera = room_cameras(room)
@@ -88,10 +92,19 @@ def make_runner(room: str, args, store: RecordStore, settings: WatchSettings, de
             return detect_wide(detectors[wide_imgsz], image, tiles=tiles)
         return detectors[args.imgsz].detect(image)
 
+    # 재실 인원(기능 4): 검증에서 고른 조합(CHOSEN: 좌석 1280, 광각 3분할, conf 0.25, bbox 중심)과 같게 센다.
+    # 검출은 위 detect를 그대로 쓴다 (YOLO를 한 번 더 돌리지 않음)
+    seat_rois, zones, seat_sizes = load_seat_rois(room), load_zones(room), load_seat_image_sizes(room)
+    _, _, count_conf, anchor = CHOSEN
+
+    def count(detections, image_sizes, missing):
+        return count_people(detections, seat_rois, zones, image_sizes=image_sizes, missing=missing,
+                            anchor=anchor, conf_sure=count_conf, seat_image_sizes=seat_sizes)
+
     watcher = RoomWatcher(room, load_schedule(room), ReportLog(), settings)   # 봇이 없어 보고는 비어 있음
     print(f"{room}호 그림자 운영 시작 (run {run_id})", flush=True)
     return RoomRunner(room, watcher, detect, store, run_id, RecordOnlySink(), load_light_or_none(room),
-                      conf=args.conf, save_images=not args.no_images)
+                      conf=args.conf, save_images=not args.no_images, count=count)
 
 
 def main() -> None:

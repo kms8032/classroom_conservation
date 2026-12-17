@@ -6,7 +6,7 @@
 - 강의실별 상태: 기록 멈춤 / 카메라 전체 끊김 / 카메라 일부 빠짐 / 정상
   (기록이 계속 쌓여도 카메라가 전부 끊겼으면 판정은 멈춘 것이다. 12-11 전부 끊긴 304·301호가 "정상"으로 보였던 일)
 - 최근 1시간 판정 수 (10초 간격이면 약 360번), 빠진 카메라가 있던 판정 비율
-- 지금 재실·조명·감시 상태, 오늘 알림 목록
+- 지금 재실·조명·감시 상태, 재실 인원(기능 4), 오늘 알림 목록
 - 오늘 기록이 2분 넘게 끊긴 구간 (WSL 재시작·프로세스 재시작 등)
 
 실행 (v2 폴더에서):
@@ -64,6 +64,21 @@ def all_down_since(conn: sqlite3.Connection, room: str, total: int) -> str | Non
                         (room, last_ok or "")).fetchone()[0]
 
 
+def headcount_line(conn, room: str, missing: list[str]) -> str:
+    """마지막 판정의 재실 인원(기능 4). 빠진 카메라가 있으면 보이는 카메라 기준이라고 밝힌다."""
+    row = conn.execute("SELECT headcount, headcount_detail FROM observations WHERE room = ? ORDER BY at DESC LIMIT 1",
+                       (room,)).fetchone()
+    if row is None or row[1] is None:
+        return "재실 인원: 기록 없음 (인원 계산 전 기록)"
+    detail = json.loads(row[1])
+    if row[0] is None:
+        return f"재실 인원: 계산 안 됨 ({detail.get('error')})"
+    zones = ", ".join(f"{k} {v}" for k, v in detail.get("zones", {}).items())
+    parts = [f"좌석 {detail.get('seated')}"] + ([zones] if zones else [])
+    note = f" · {', '.join(missing)} 없이 센 값" if missing else ""
+    return f"재실 인원 {row[0]}명 ({' · '.join(parts)}){note}"
+
+
 def main() -> None:
     now = datetime.now()
     today = f"{now:%Y-%m-%d} 00:00:00"
@@ -71,6 +86,8 @@ def main() -> None:
     conn = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True)
 
     print(f"지금 {now:%m-%d %H:%M:%S} · 서비스: {service_state()}\n")
+    # 재실 인원 칸은 12-17에 추가했다. 서비스를 재시작하기 전의 DB에는 칸이 없다 (읽기 전용이라 여기서 만들지 않음)
+    has_headcount = "headcount" in {row[1] for row in conn.execute("PRAGMA table_info(observations)")}
     rooms = [r for (r,) in conn.execute("SELECT DISTINCT room FROM observations WHERE at >= ? ORDER BY room", (today,))]
     for room in rooms:
         last = conn.execute("SELECT at, people, presence, light, watching, missing FROM observations"
@@ -85,8 +102,10 @@ def main() -> None:
             total = 0   # 설정을 못 읽으면 "전체 끊김"은 판단하지 않는다
         since = all_down_since(conn, room, total) if total and len(missing) >= total else None
         print(f"[{room}호] {room_state(late, missing, total, since)}")
-        print(f"  마지막 판정 {last[0][11:]} · 사람 {last[1]}명 · 재실 {last[2]} · 조명 {last[3]} · 감시 {'중' if last[4] else '밖'}"
+        print(f"  마지막 판정 {last[0][11:]} · 검출 {last[1]}개(카메라 중복 포함) · 재실 {last[2]} · 조명 {last[3]} · 감시 {'중' if last[4] else '밖'}"
               f" · 빠진 카메라 {last[5]}")
+        if has_headcount:
+            print("  " + headcount_line(conn, room, missing))
         print(f"  최근 1시간 판정 {n}번 (10초 간격이면 약 360번) · 빠진 카메라가 있던 판정 {incomplete or 0}번")
 
         times = [parse(t) for (t,) in conn.execute("SELECT at FROM observations WHERE room = ? AND at >= ? ORDER BY at", (room, today))]

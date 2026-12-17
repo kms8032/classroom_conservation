@@ -12,7 +12,7 @@ from datetime import datetime
 from pathlib import Path
 
 from presence.alerts import Alert
-from storage.schema import SCHEMA
+from storage.schema import ADDED_COLUMNS, SCHEMA
 
 DB_PATH = Path(__file__).resolve().parent.parent / "data" / "classroom.db"
 
@@ -34,6 +34,15 @@ class RecordStore:
         self.conn = sqlite3.connect(str(path))
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.executescript(SCHEMA)
+        self._add_missing_columns()
+
+    def _add_missing_columns(self) -> None:
+        for table, columns in ADDED_COLUMNS.items():
+            have = {row[1] for row in self.conn.execute(f"PRAGMA table_info({table})")}
+            for name, sql_type in columns:
+                if name not in have:   # 이름은 코드에 고정된 값이라 문자열로 넣어도 안전하다
+                    self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {sql_type}")
+        self.conn.commit()
 
     def close(self) -> None:
         self.conn.close()
@@ -47,11 +56,13 @@ class RecordStore:
         return cur.lastrowid
 
     def add_observation(self, run_id: int, room: str, at: datetime, people: int, missing: list[str],
-                        light_raw: str, light: str, presence: str, watching: bool, elapsed_ms: int | None) -> None:
+                        light_raw: str, light: str, presence: str, watching: bool, elapsed_ms: int | None,
+                        headcount: int | None = None, headcount_detail: dict | None = None) -> None:
         self.conn.execute(
-            "INSERT INTO observations (run_id, room, at, people, missing, light_raw, light, presence, watching, elapsed_ms)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (run_id, room, ts(at), people, to_json(missing), light_raw, light, presence, int(watching), elapsed_ms))
+            "INSERT INTO observations (run_id, room, at, people, missing, light_raw, light, presence, watching, elapsed_ms,"
+            " headcount, headcount_detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (run_id, room, ts(at), people, to_json(missing), light_raw, light, presence, int(watching), elapsed_ms,
+             headcount, to_json(headcount_detail) if headcount_detail is not None else None))
         self.conn.commit()
 
     def add_state_change(self, run_id: int, room: str, at: datetime, target: str, before: str, after: str) -> None:

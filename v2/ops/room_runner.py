@@ -2,6 +2,7 @@
 운영 루프의 "판정 한 번": 묶음 하나 → 검출 → 사람 수 → 조명 → RoomWatcher → 기록·알림.
 
     FrameBundle ─→ detect(카메라별) ─→ people_present ─┐
+                                   └→ count(재실 인원, 기능 4) ─────────→ RecordStore (기록만, 알림에는 안 씀)
                └→ judge_light → LightTracker ─────────┼→ RoomWatcher.update → [Alert] → AlertSink
                                                        └→ RecordStore (판정, 상태 변화, 알림)
 
@@ -23,6 +24,7 @@ from frames import FrameBundle
 from light import LightConfig, LightReading, LightStatus, LightTracker, judge_light
 from notify.alert_sink import AlertSink
 from presence.camera_health import CameraHealth
+from presence.person_count import CountResult
 from presence.presence_tracker import Observation, people_present
 from presence.room_watcher import RoomWatcher
 from presence.watch_window import is_watching
@@ -33,12 +35,14 @@ LIGHT_UNKNOWN_AFTER = timedelta(minutes=5)   # 카메라 끊김 알림(camera_he
 SAVE_WIDTH = 960   # 확인용 사진은 줄여서 저장 (판정에는 원본을 씀)
 
 Detect = Callable[[str, object], list]   # (카메라, BGR 사진) → [Detection]
+# (카메라별 검출, 카메라별 사진 크기, 빠진 카메라) → CountResult. presence.person_count.count_people을 감싼 것
+Count = Callable[[dict, dict, list], CountResult]
 
 
 class RoomRunner:
     def __init__(self, room: str, watcher: RoomWatcher, detect: Detect, store: RecordStore, run_id: int,
                  sink: AlertSink, light_config: LightConfig | None, conf: float = 0.5,
-                 save_images: bool = True, image_dir: Path = SHADOW_DIR):
+                 save_images: bool = True, image_dir: Path = SHADOW_DIR, count: Count | None = None):
         self.room = room
         self.watcher = watcher
         self.detect = detect
@@ -53,6 +57,8 @@ class RoomRunner:
         self.save_images = save_images
         self.image_dir = image_dir
         self.health: CameraHealth | None = None   # 첫 묶음에서 카메라 목록을 보고 만든다
+        self.count = count                 # None이면 재실 인원을 계산하지 않는다 (headcount = NULL)
+        self._count_error: str | None = None
 
     def step(self, bundle: FrameBundle) -> list:
         started = time.perf_counter()
@@ -60,6 +66,7 @@ class RoomRunner:
 
         detections = {camera: self.detect(camera, frame.image) for camera, frame in bundle.frames.items()}
         people = people_present(detections, self.conf)
+        headcount, headcount_detail = self._headcount(bundle, detections)
 
         if self.light_config is not None:
             reading = judge_light(bundle, self.light_config)
@@ -91,8 +98,31 @@ class RoomRunner:
         elapsed_ms = int((time.perf_counter() - started) * 1000)
         self.store.add_observation(self.run_id, self.room, now, people, list(bundle.missing), reading.status.value,
                                    self.light.status.value, presence_after.value,
-                                   is_watching(self.watcher.schedule, now), elapsed_ms)
+                                   is_watching(self.watcher.schedule, now), elapsed_ms, headcount, headcount_detail)
         return alerts
+
+    def _headcount(self, bundle: FrameBundle, detections: dict) -> tuple[int | None, dict | None]:
+        """재실 인원(기능 4). 퇴실·이용 판정(people)과 따로 계산해 기록만 한다.
+
+        people은 모든 카메라의 검출을 더한 값이라 두 카메라에 찍힌 사람을 두 번 센다 ("있나/없나"만 보면 되므로).
+        여기서는 좌석 ROI·교탁·복도 구역 안만 세서 실제 인원에 가깝게 한다 (304호 10월 검증 92.5%, ±1 99.2%).
+
+        사진 크기가 ROI 기준과 다르면(카메라 설정 변경) count_people이 ValueError를 낸다.
+        이때 그림자 운영 전체를 멈추지 않고 인원만 NULL로 남긴다 (퇴실·조명 판정은 계속해야 하므로).
+        """
+        if self.count is None:
+            return None, None
+        sizes = {camera: (frame.image.shape[1], frame.image.shape[0]) for camera, frame in bundle.frames.items()}
+        try:
+            result = self.count(detections, sizes, list(bundle.missing))
+        except ValueError as e:
+            if str(e) != self._count_error:   # 같은 오류를 10초마다 찍지 않게 바뀔 때만 알린다
+                print(f"[주의] {self.room}호 재실 인원 계산 안 됨: {e}", flush=True)
+                self._count_error = str(e)
+            return None, {"error": str(e)}
+        self._count_error = None
+        return result.total, {"seated": result.seated, "zones": result.zone_counts,
+                              "seats": sorted(result.occupied_seats)}
 
     def _save_images(self, bundle: FrameBundle, reason: str) -> str:
         folder = self.image_dir / self.room / f"{bundle.captured_at:%Y-%m-%d}" / f"{bundle.captured_at:%H-%M-%S}_{reason.replace(' ', '')}"
