@@ -16,6 +16,7 @@
 
 실행 (v2 폴더에서):
     uv run python -m scripts.shadow_verify_eval --sheet data/labels/shadow_304_2026-12-15_2026-12-18/검증정답지.xlsx
+    uv run python -m scripts.shadow_verify_eval --sheet <정답 화면에서 내려받은 검증정답_….csv>
 결과: 정답지 폴더의 채점_불일치.csv (사진 파일 이름 포함, 사진 자체는 없음)
 """
 
@@ -57,16 +58,27 @@ class Row:
         return self.truth_seated + self.truth_outside > 0
 
 
-def read_sheet(path: Path) -> list[Row]:
+def _records(path: Path) -> list[dict]:
+    """검증정답지.xlsx 또는 정답 화면(shadow_label_page)이 내려받은 CSV. 칸 이름이 같다."""
+    if path.suffix.lower() == ".csv":
+        with path.open(encoding="utf-8-sig", newline="") as f:
+            return list(csv.DictReader(f))
     ws = openpyxl.load_workbook(path, data_only=True)["정답"]
     head = [c.value for c in ws[1]]
+    return [dict(zip(head, values)) for values in ws.iter_rows(min_row=2, values_only=True)]
+
+
+def _int(value) -> int | None:
+    return None if value in (None, "") else int(value)
+
+
+def read_sheet(path: Path) -> list[Row]:
     rows = []
-    for values in ws.iter_rows(min_row=2, values_only=True):
-        r = dict(zip(head, values))
+    for r in _records(path):
         if not r.get("촬영시각"):
             continue
         rows.append(Row(image=r["사진"], at=datetime.fromisoformat(str(r["촬영시각"])),
-                        truth_seated=r["인원"], truth_outside=r["ROI 밖"],
+                        truth_seated=_int(r["인원"]), truth_outside=_int(r["ROI 밖"]),
                         truth_light=(str(r["조명"]).strip() if r["조명"] else None), missing=r["빠진 카메라"] or ""))
     return rows
 
