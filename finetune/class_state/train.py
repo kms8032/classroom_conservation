@@ -23,6 +23,7 @@
 실행 (저장소 루트에서):
     uv run --group finetune python -m finetune.class_state.train --run r16_lr1e-4
     uv run --group finetune python -m finetune.class_state.train --run r8_lr5e-5_ep1 --lr 5e-5 --epochs 1 --r 8 --alpha 16 --eval-every 25
+    uv run --group finetune python -m finetune.class_state.train --run r8_flip15 --data finetune/data/class_state_flip15 --lr 5e-5 --epochs 1 --r 8 --alpha 16 --eval-every 25
     uv run --group finetune python -m finetune.class_state.train --run smoke --limit 16 --eval-every 1 --val-limit 4   (빠른 확인)
 결과 (커밋 안 함, 어댑터가 크다): finetune/runs/<run>/{best/, step_<n>/, log.json}
   best/ = 학습한 체크포인트(step ≥ 1) 중 val 균형 정확도가 가장 높은 것. 학습 전 점수는 log.json의 before_training
@@ -112,14 +113,16 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--limit", type=int, help="train 앞에서 이 쌍만 (빠른 확인)")
     parser.add_argument("--val-limit", type=int)
+    parser.add_argument("--data", type=Path, default=DATA,
+                        help="train/val jsonl 폴더 (기본 finetune/data/class_state). 네 번째 학습: finetune/data/class_state_flip15")
     args = parser.parse_args()
 
     from peft import LoraConfig, get_peft_model, prepare_model_for_kbit_training   # finetune 그룹 패키지
 
     random.seed(args.seed)
     torch.manual_seed(args.seed)
-    train = [json.loads(line) for line in open(DATA / "train.jsonl", encoding="utf-8")]
-    val = [json.loads(line) for line in open(DATA / "val.jsonl", encoding="utf-8")]
+    train = [json.loads(line) for line in open(args.data / "train.jsonl", encoding="utf-8")]
+    val = [json.loads(line) for line in open(args.data / "val.jsonl", encoding="utf-8")]
     if args.limit:
         train = random.sample(train, args.limit)
     if args.val_limit:
@@ -144,7 +147,8 @@ def main() -> None:
     out = RUNS / args.run
     out.mkdir(parents=True, exist_ok=True)
     lock_commit = subprocess.run(["git", "log", "-1", "--format=%h", "--", "uv.lock"], capture_output=True, text=True, cwd=ROOT).stdout.strip()
-    log = {"args": vars(args), "uv_lock_commit": lock_commit, "train_pairs": len(train), "val_photos": len(val),
+    log = {"args": {k: str(v) if isinstance(v, Path) else v for k, v in vars(args).items()},   # Path는 JSON에 못 넣는다
+           "uv_lock_commit": lock_commit, "train_pairs": len(train), "val_photos": len(val),
            "trainable_params": trainable, "steps_total": steps_total, "loss": [], "val": []}
     best = -1.0
     print(f"train {len(train)}쌍 · val {len(val)}장 · 갱신 {steps_total}번 (배치 1 × 누적 {args.grad_accum})")
