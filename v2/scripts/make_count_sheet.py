@@ -33,8 +33,15 @@ YOLO 상자를 보며 센다 (2026-12-09 변경, 사용자 결정. --no-detectio
     인원정답지.xlsx
     images/<날짜>_<HH-MM>.jpg
 
+그림자 운영 검증 (--shadow, 2026-12-18 추가)
+- 그림자 운영이 5분마다 저장한 사진(판정에 쓴 바로 그 화면)으로 만든다. 인원 외에 "ROI 밖 사람", "조명" 칸을 더한다
+  → 재실(사람 있음/없음)·조명 정답도 같은 묶음에서 매긴다. 채점은 scripts/shadow_verify_eval.py가 DB 기록과 맞춰 한다
+- "촬영시각" 칸(초까지)을 남긴다. DB observations.at과 같은 값이라 그 판정을 정확히 찾을 수 있다
+- 그림자 운영의 판정 결과(인원·조명·재실)는 정답지에 넣지 않는다 (정답이 판정에 끌려가지 않게)
+
 실행 (v2 폴더에서):
     uv run python -m scripts.make_count_sheet --room 301 --start 2026-11-30 --end 2026-12-04
+    uv run python -m scripts.make_count_sheet --room 304 --start 2026-12-15T20:00 --end 2026-12-18 --every-minutes 20 --time-range 00:00-23:59 --shadow
     uv run python -m scripts.make_count_sheet --room 301 --start 2026-11-30 --end 2026-12-04 --every-minutes 60 --time-range 07:00-23:00
 """
 
@@ -92,6 +99,13 @@ RULES = [
     ("", "교탁·복도 칸은 광각이 있는 강의실(301호)에만 있다"),
     ("애매", "확실하지 않은 사람이 있으면 확실한 수만 적고 메모에 '+1 애매'처럼 남긴다"),
     ("빠짐", "'빠진 카메라' 칸에 적힌 카메라는 사진이 없다. 보이는 카메라로만 세고 메모에 '빠짐 때문에 불확실' 등을 남긴다"),
+]
+# --shadow일 때만 더하는 기준 (재실·조명 정답)
+SHADOW_RULES = [
+    ("ROI 밖", "좌석 ROI 밖(통로, 벽 쪽, 출입구, 교탁 앞)에 있는 강의실 안 사람 수. '인원'과 겹치지 않게 센다. 0명이어도 0을 적는다"),
+    ("", "인원 + ROI 밖 = 강의실 안 사람 수 → 1 이상이면 '사람 있음' 정답이 된다. 유리 밖 복도·모니터 화면 속 사람은 세지 않는다"),
+    ("조명", "강의실 천장 조명: 켜짐 / 꺼짐 / 모름 중 고른다. 흑백(적외선) 사진이면 꺼짐. 창밖 햇빛·복도 불빛만 있으면 꺼짐"),
+    ("", "모니터·프로젝터 빛만 있고 천장 조명이 꺼져 있으면 꺼짐. 카메라가 모두 빠졌거나 판단이 안 되면 모름"),
 ]
 
 
@@ -199,20 +213,23 @@ def build_sheet_image(bundle, grid_cameras, wide_camera=None, wide_zones=None, s
     return sheet
 
 
-def write_workbook(rows: list[dict], path: Path, zone_names: list[str]) -> None:
-    """zone_names: 구역 칸 (301호 ["교탁", "복도"], 광각이 없는 304호는 [])."""
+def write_workbook(rows: list[dict], path: Path, zone_names: list[str], shadow: bool = False) -> None:
+    """zone_names: 구역 칸 (301호 ["교탁", "복도"], 광각이 없는 304호는 []).
+    shadow: 그림자 운영 검증용 칸(ROI 밖, 조명, 촬영시각)을 더한다."""
     wb = Workbook()
     ws = wb.active
     ws.title = "정답"
-    head = ["날짜", "시각", "사진", "인원", *zone_names, "YOLO", "상자", "빠진 카메라", "메모"]
+    extra = ["ROI 밖", "조명"] if shadow else []
+    head = ["날짜", "시각", "사진", "인원", *zone_names, *extra, "YOLO", "상자", "빠진 카메라", "메모",
+            *(["촬영시각"] if shadow else [])]
     missing_col = head.index("빠진 카메라") + 1
     ws.append(head)
     for cell in ws[1]:
         cell.font = Font(bold=True)
         cell.fill = PatternFill("solid", fgColor="DDEBF7")
     for r in rows:
-        ws.append([r["date"], r["time"], r["image"], None, *([None] * len(zone_names)), r["yolo"], r["boxes"],
-                   r["missing"], None])
+        ws.append([r["date"], r["time"], r["image"], None, *([None] * len(zone_names)), *([None] * len(extra)),
+                   r["yolo"], r["boxes"], r["missing"], None, *([r["captured_at"]] if shadow else [])])
         link = ws.cell(row=ws.max_row, column=3)
         link.hyperlink = f"images/{r['image']}"   # 상대 경로라 폴더째 맥북으로 옮겨도 열린다
         link.font = Font(color="0563C1", underline="single")
@@ -223,16 +240,23 @@ def write_workbook(rows: list[dict], path: Path, zone_names: list[str]) -> None:
     count_rule = DataValidation(type="whole", operator="greaterThanOrEqual", formula1="0",
                                 showErrorMessage=True, error="0 이상의 정수를 적어 주세요")
     ws.add_data_validation(count_rule)
-    last_count_col = get_column_letter(4 + len(zone_names))   # 인원(D) + 구역 칸
+    last_count_col = get_column_letter(4 + len(zone_names) + (1 if shadow else 0))   # 인원(D) + 구역 칸 (+ ROI 밖)
     count_rule.add(f"D2:{last_count_col}{len(rows) + 1}")
+    if shadow:
+        # 조명은 세 값 중 하나만 (오타·"on" 같은 다른 표기로 채점이 틀어지지 않게)
+        light_col = get_column_letter(head.index("조명") + 1)
+        light_rule = DataValidation(type="list", formula1='"켜짐,꺼짐,모름"', showErrorMessage=True,
+                                    error="켜짐 / 꺼짐 / 모름 중에서 골라 주세요")
+        ws.add_data_validation(light_rule)
+        light_rule.add(f"{light_col}2:{light_col}{len(rows) + 1}")
 
-    widths = (12, 8, 22, 8, *([8] * len(zone_names)), 7, 7, 16, 30)
+    widths = (12, 8, 22, 8, *([8] * len(zone_names)), *([8] * len(extra)), 7, 7, 16, 30, *([20] if shadow else []))
     for i, width in enumerate(widths, start=1):
         ws.column_dimensions[get_column_letter(i)].width = width
     ws.freeze_panes = "A2"
 
     rules = wb.create_sheet("기준")
-    for row in RULES:
+    for row in RULES + (SHADOW_RULES if shadow else []):
         if zone_names or not any(z in row[0] + row[1] for z in ("교탁", "복도")):   # 광각이 없으면 구역 규칙은 뺀다
             rules.append(row)
     rules.column_dimensions["A"].width = 12
@@ -247,7 +271,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="재실 인원 정답지(좌석 카메라 격자 + 광각 이미지, 엑셀) 만들기")
     parser.add_argument("--room", default="301")
     parser.add_argument("--root", help="스냅샷 최상위 폴더 (안 주면 .env의 DATA_ROOT)")
-    parser.add_argument("--start", required=True, type=datetime.fromisoformat, help="YYYY-MM-DD")
+    parser.add_argument("--start", required=True, type=datetime.fromisoformat, help="YYYY-MM-DD 또는 YYYY-MM-DDTHH:MM")
     parser.add_argument("--end", required=True, type=datetime.fromisoformat, help="YYYY-MM-DD (그날 포함)")
     parser.add_argument("--every-minutes", type=int, default=30, help="몇 분 간격의 기준 시각마다 한 묶음 (기본 30)")
     parser.add_argument("--time-range", default="07:00-23:00", type=parse_time_range,
@@ -255,6 +279,8 @@ def main() -> None:
     parser.add_argument("--no-detections", action="store_true", help="YOLO 상자를 그리지 않는다 (예전 방식)")
     parser.add_argument("--blind-every", type=int, default=30,
                         help="N묶음마다 1묶음은 상자 없이 (끌려감 확인용, 0이면 안 함)")
+    parser.add_argument("--shadow", action="store_true",
+                        help="그림자 운영 검증용: ROI 밖·조명·촬영시각 칸 추가 (채점은 scripts.shadow_verify_eval)")
     args = parser.parse_args()
 
     root = resolve_data_root(args.root)
@@ -267,7 +293,7 @@ def main() -> None:
     source = SnapshotSource(root, args.room, grid_cameras + ([wide_camera] if wide_camera else []), start=args.start,
                             end=end, time_range=args.time_range, every_minutes=args.every_minutes)
 
-    out_dir = OUT_ROOT / f"count_{args.room}_{args.start:%Y-%m-%d}_{args.end:%Y-%m-%d}"
+    out_dir = OUT_ROOT / f"{'shadow' if args.shadow else 'count'}_{args.room}_{args.start:%Y-%m-%d}_{args.end:%Y-%m-%d}"
     (out_dir / "images").mkdir(parents=True, exist_ok=True)
 
     wide_zones = load_zones(args.room).get(wide_camera) if wide_camera else None
@@ -294,13 +320,16 @@ def main() -> None:
                     [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY])
         rows.append({"date": f"{bundle.captured_at:%Y-%m-%d}", "time": f"{bundle.captured_at:%H:%M}",
                      "image": name, "missing": ", ".join(bundle.missing),
+                     # 기준 시각(묶음 시각)이 아니라 실제 사진 시각. 그림자 운영 사진은 카메라마다 1~2초 다르므로 가장 늦은 것
+                     # (DB 판정 시각은 묶음을 받은 시각이라 사진 시각과 같거나 조금 늦다 → 채점에서 ±10초 안 판정을 찾는다)
+                     "captured_at": f"{max((f.captured_at for f in bundle.frames.values()), default=bundle.captured_at):%Y-%m-%d %H:%M:%S}",
                      "yolo": None if blind else yolo,
                      "boxes": "-" if not detectors else ("없음" if blind else "있음")})
         print(f"\r묶음 {len(rows)}", end="", flush=True)
     print()
     source.close()
 
-    write_workbook(rows, out_dir / "인원정답지.xlsx", zone_names)
+    write_workbook(rows, out_dir / ("검증정답지.xlsx" if args.shadow else "인원정답지.xlsx"), zone_names, args.shadow)
     n_missing = sum(bool(r["missing"]) for r in rows)
     print(f"묶음 {len(rows)}개 (빠진 카메라가 있는 묶음 {n_missing}개) → {out_dir}")
     print(f"맥북으로 옮기기: rsync -av <이 PC>:{out_dir}/ ~/Desktop/{out_dir.name}/")
